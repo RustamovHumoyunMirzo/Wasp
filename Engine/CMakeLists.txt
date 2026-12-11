@@ -1,0 +1,63 @@
+# Wasp3D: the engine runtime shared library.
+#
+# Public headers:
+#   Include/wasp/     stable C ABI (scripting plugins, editor, foreign languages)
+#   Include/Wasp3D/   C++ API (same-toolchain consumers: editor, native modules)
+# Private sources: Source/ (mirrors the Include/Wasp3D layout).
+#
+# Sources are listed explicitly (no GLOB) so adding a file is a reviewed change.
+
+set(WASP3D_SOURCES
+    Source/CApi/CApi.cpp
+    Source/Core/Assert.cpp
+    Source/Core/Log.cpp
+    Source/Core/Names.cpp
+    Source/Objects/BuiltinTypes.cpp
+    Source/Objects/BuiltinTypes.Methods.cpp
+    Source/Platform/DynamicLibrary.cpp
+    Source/Reflection/TypeRegistry.cpp
+    Source/Render/Null/NullRenderBackend.cpp
+    Source/Render/RenderBackendFactory.cpp
+    Source/Runtime/Engine.cpp
+    Source/Scene/ObjectRef.cpp
+    Source/Scene/Scene.cpp
+    Source/Scripting/ScriptHost.cpp
+    Source/TBA/BehaviorRegistry.cpp
+)
+
+file(GLOB_RECURSE WASP3D_PUBLIC_HEADERS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Include/*.h")
+
+if(WASP_BUILD_SHARED)
+    add_library(Wasp3D SHARED ${WASP3D_SOURCES} ${WASP3D_PUBLIC_HEADERS})
+else()
+    add_library(Wasp3D STATIC ${WASP3D_SOURCES} ${WASP3D_PUBLIC_HEADERS})
+    target_compile_definitions(Wasp3D PUBLIC WASP_STATIC WASP_STATIC_PLUGINS)
+endif()
+add_library(Wasp::Wasp3D ALIAS Wasp3D)
+
+target_include_directories(Wasp3D
+    PUBLIC  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+target_compile_definitions(Wasp3D
+    PRIVATE WASP_BUILDING_DLL WASP_VERSION_STRING="${PROJECT_VERSION}"
+            $<$<BOOL:${WASP_WITH_THEFORGE}>:WASP_WITH_THEFORGE=1>)
+target_link_libraries(Wasp3D PRIVATE Wasp::CompileOptions ${CMAKE_DL_LIBS})
+if(WASP_WITH_THEFORGE)
+    target_link_libraries(Wasp3D PRIVATE Wasp::TheForge)
+endif()
+
+set_target_properties(Wasp3D PROPERTIES
+    OUTPUT_NAME "Wasp3D"
+    PREFIX ""            # Wasp3D.dll / .so / .dylib (static: Wasp3D.lib / Wasp3D.a)
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+    FOLDER "Engine")
+
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${WASP3D_SOURCES} ${WASP3D_PUBLIC_HEADERS})
+
+# C ABI consumers (script plugins, C hosts) link this: it brings only the C
+# headers' include path plus the Wasp3D import library.
+add_library(wasp_capi INTERFACE)
+add_library(Wasp::CApi ALIAS wasp_capi)
+target_link_libraries(wasp_capi INTERFACE Wasp3D)

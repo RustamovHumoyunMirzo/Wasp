@@ -1,0 +1,4 @@
+[submodule "ThirdParty/TheForge"]
+	path = ThirdParty/TheForge
+	url = https://github.com/ConfettiFX/The-Forge.git
+	shallow = true

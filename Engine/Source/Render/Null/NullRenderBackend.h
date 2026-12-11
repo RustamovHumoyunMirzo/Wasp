@@ -1,0 +1,22 @@
+#pragma once
+// Headless backend: performs the frame's scene extraction (so it exercises the
+// same data paths the GPU backends use) but submits nothing. Used by tests,
+// dedicated servers and command-line tools.
+#include <Wasp3D/Render/RenderBackend.h>
+
+namespace wasp {
+
+class NullRenderBackend final : public RenderBackend {
+public:
+    const char* Name() const override { return "Null"; }
+    Result Initialize(Engine& engine) override;
+    void Shutdown() override {}
+    void RenderFrame(std::span<Scene* const> scenes) override;
+    const RenderStats& Stats() const override { return m_stats; }
+
+private:
+    Engine* m_engine = nullptr;
+    RenderStats m_stats;
+};
+
+} // namespace wasp

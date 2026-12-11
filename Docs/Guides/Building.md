@@ -1,0 +1,69 @@
+# Building
+
+## Requirements
+
+- CMake ≥ 3.24, Ninja
+- A C++20 compiler: MSVC 19.38+ (VS 2022 17.8+ / VS 2026), GCC 12+, Clang 16+
+- Git (submodules)
+
+```sh
+git clone <repo> Wasp && cd Wasp
+git submodule update --init --depth 1   # TheForge
+```
+
+## Presets
+
+| Preset | Generator | Notes |
+|---|---|---|
+| `ninja-debug` / `ninja-release` | Ninja | any host compiler on PATH |
+| `windows-msvc` | Visual Studio 18 2026, x64 | required for TheForge on Windows |
+| `macos-xcode` | Xcode | |
+| `ios-xcode` | Xcode, iOS arm64 | runtime only, static libraries, no tests/samples |
+| `android-arm64` | Ninja + NDK toolchain | needs `ANDROID_NDK_HOME`. Produces the runtime `.so` files; package them with Gradle |
+
+```sh
+cmake --preset ninja-debug
+cmake --build --preset ninja-debug
+ctest --preset ninja-debug
+```
+
+All binaries go to `Build/<preset>/bin/`: `Wasp3D`, `WaspScript*` plugins,
+`HelloWasp`, `WaspTests`.
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `WASP_BUILD_TESTS` | ON | build `WaspTests` |
+| `WASP_BUILD_SAMPLES` | ON | build `Samples/` |
+| `WASP_BUILD_SHARED` | ON (OFF on iOS) | shared `Wasp3D` + plugins. OFF = static libraries + host-registered languages (the iOS model, testable on desktop) |
+| `WASP_WITH_THEFORGE` | OFF | build the TheForge render backend (milestone M1; stops configuration until then) |
+| `WASP_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` on Wasp targets (not third-party) |
+| `WASP_ENABLE_ASSERTS` | OFF | keep `WASP_ASSERT` in release builds |
+| `WASP_THEFORGE_DIR` | `ThirdParty/TheForge` | TheForge checkout |
+
+## Windows notes
+
+- **MinGW**: the build copies the toolchain's `libstdc++-6.dll`,
+  `libgcc_s_seh-1.dll` and `libwinpthread-1.dll` into `bin/`. Otherwise a
+  different MinGW on PATH (Git's, for example) can be picked up, and the program
+  fails with `0xc0000139`.
+- **MSVC**: to install it, open the Visual Studio Installer and add the
+  "Desktop development with C++" workload (MSVC v14x + Windows SDK). Then use the
+  `windows-msvc` preset or a "Developer PowerShell" with the Ninja presets.
+
+## Tests
+
+`Tests/` holds one executable built from many files, with a self-registering
+framework (`WaspTest.h`):
+
+```cpp
+WASP_TEST(MyFeatureWorks) {
+    auto engine = MakeTestEngine();
+    WASP_REQUIRE(engine);
+    WASP_CHECK(...);
+}
+```
+
+Tests run from `bin/` so that they can load plugins. Add a new test file to
+`Tests/CMakeLists.txt`.

@@ -1,0 +1,200 @@
+# The Typed-Behavior Architecture (TBA)
+
+The object model of the Wasp engine.
+
+TBA is an alternative to both deep class inheritance and the pure Entity-Component-
+System (ECS). Its premise: **a game object knows what it is.** Its identity is
+fixed and strongly typed, and everything it *does* is layered on top as
+behaviors, but only behaviors that make sense for what it is.
+
+---------------------------------------------------------------------------------
+
+## 1. The core idea: "What it is" vs. "What it does"
+
+Every object in a scene answers two separate questions:
+
+| Question        | Answered by        | Can it change at runtime?            |
+|-----------------|--------------------|--------------------------------------|
+| What is it?     | its **Type**       | No. Fixed when the object is created |
+| What does it do?| its **Behaviors**  | Yes. Behaviors are attached/removed  |
+
+* A `Camera` is not an empty object wearing a "camera component". It is natively
+  and structurally a camera: field of view, clipping planes and projection are
+  part of its identity, not an attachment that could be missing.
+* What the camera *does* (follow the player, shake on impact, zoom on aim) is
+  expressed as behaviors attached to it.
+
+In the editor, selecting an object shows its **native identity fields** directly
+(FOV and clip planes for a camera; text and font size for a GUI text), followed
+by the behaviors attached to it. There is no generic list of detachable
+components to dig through.
+
+---------------------------------------------------------------------------------
+
+## 2. Building blocks
+
+### 2.1 Types: strict specialization
+
+A type defines three things:
+
+1. **Native data**: the fields that make up its identity (`Camera.fov`,
+   `GuiText.text`, `AudioEmitter.volume`).
+2. **Native API**: the operations that belong to its domain
+   (`AudioEmitter.play()`, `Button.click()`, `Camera.setPerspective(...)`).
+3. **Capabilities**: the domains it natively participates in (see 2.2).
+
+Types form a small, shallow hierarchy so related types share identity:
+
+    Object (abstract)          every object: name, active, position, rotation, scale
+    |- EmptyObject             the wild card (see 2.4)
+    |- Camera                  a view into the world
+    |- MeshObject              visible, physical geometry
+    |- AudioEmitter            a source of sound
+    '- GuiElement (abstract)   anything laid out in a user interface
+       '- GuiText              displays text
+          '- Button            text that can be pressed
+
+The engine ships these built-in primitives. Engines and games may add more
+(`Light`, `ParticleSystem`, `Terrain`, ...) by the same rules. Abstract types
+exist only to share identity; they cannot be placed in a scene.
+
+### 2.2 Capabilities: what a type is able to do
+
+A capability is a named domain a type natively takes part in:
+
+    Transform    has a place in the scene graph           (every type)
+    Logic        hosts standalone game logic              (EmptyObject)
+    Camera       produces a view                          (Camera)
+    Renderable   draws geometry                           (MeshObject)
+    Physics      can carry a physical body                (MeshObject)
+    Gui          lives in a GUI layout                    (GuiElement and below)
+    Text         displays text                            (GuiText and below)
+    Interactive  receives pointer/keyboard interaction    (Button)
+    Audio        emits sound                              (AudioEmitter)
+
+Capabilities **accumulate down the hierarchy**: a `Button` is Gui + Text +
+Interactive because it is a GuiText that can be pressed. Games may define their
+own capabilities for their own domains.
+
+### 2.3 Behaviors: logic with a declared scope
+
+A behavior is a modular block of logic: a camera shake, a door controller, a
+health bar updater, an AI state machine. Behaviors may be written in C++ or in
+any supported scripting language; the engine treats them identically.
+
+Each behavior declares its **scope**:
+
+* the capabilities its host must have (a Doppler effect requires `Audio`; a
+  ragdoll requires `Physics` + `Renderable`);
+* optionally, a list of specific types it is meant for.
+
+A behavior can attach to an object only when the object's type satisfies that
+scope. The rule is checked in two places:
+
+* **At design time:** the editor's "Add Behavior" menu lists only compatible
+  behaviors. You cannot author an invalid object.
+* **At runtime:** the engine refuses an incompatible attachment and reports
+  why.
+
+So you cannot put a ragdoll on a camera, or a Doppler effect on a static UI
+button. These are not conventions; the engine enforces them.
+
+A behavior talks to its host through the host's **native API**: a behavior
+scoped to cameras reads `fov` and calls `setPerspective` directly. It never
+searches a list of components for "the camera part", and it cannot reach methods
+from domains its host does not own.
+
+Behavior lifecycle: created when attached -> started before its first update ->
+updated every frame while its object is active -> destroyed when removed or when
+its object is destroyed.
+
+### 2.4 The Empty Object: the universal wild card
+
+Strict types need an escape hatch, and the `EmptyObject` is it.
+
+* It has no native rendering, no specialized fields: a blank canvas with only
+  a transform.
+* It is the home of **standalone logic**: game managers, spawners, trigger
+  volumes, state machines, quest controllers. Behaviors that require the `Logic`
+  capability attach only to Empty Objects, so global game logic never ends up
+  hidden inside a random mesh or camera.
+* It serves as a **logical parent** to group and organize the scene hierarchy.
+
+### 2.5 Unrestricted scene graph
+
+Types restrict *behavior*, never *composition*.
+
+* Any object can be the parent or child of any other object. No type is sealed.
+* Parenting only means spatial and organizational relationship: children move
+  with their parent.
+* Examples:
+    - a `MeshObject` parented to a `Camera`: a weapon model that stays in view;
+    - a `GuiText` parented to a moving `MeshObject`: a health bar floating above
+      a character;
+    - an `AudioEmitter` parented to a `Button`: a click sound positioned at the UI.
+* The only forbidden relationship is a cycle (an object cannot be its own
+  ancestor).
+
+---------------------------------------------------------------------------------
+
+## 3. Rules of the architecture (invariants)
+
+1. Every object has exactly one concrete type, fixed for its whole lifetime.
+2. A type's native fields always exist and are always valid for that type. There
+   is no "missing component" state.
+3. Capabilities are a property of the type, not of individual objects, and a
+   subtype keeps all capabilities of its parent.
+4. A behavior is attached only if its declared scope is satisfied. The same rule
+   governs the editor and the runtime.
+5. Behaviors interact with their host only through the host's native API, which
+   is also what scripts see.
+6. Any object may parent any other; only cycles are rejected.
+7. Every field, method and behavior property is described once and shared with
+   the editor, serialization and every scripting language.
+
+---------------------------------------------------------------------------------
+
+## 4. How it compares
+
+| | Deep inheritance | ECS / component lists | TBA |
+|---|---|---|---|
+| Object identity | implied by class tree | none; a bag of components | explicit, fixed type |
+| Adding logic | subclass (rigid, deep trees) | add component/system | attach scoped behavior |
+| Invalid combinations | possible via overrides | easy (camera + ragdoll) | impossible by construction |
+| Inspector | whatever the class exposes | long generic component list | identity fields + behaviors |
+| Data layout | scattered objects | dense per component | dense per type |
+| Script access | class API | query components | native API of the type |
+
+---------------------------------------------------------------------------------
+
+## 5. Why this architecture
+
+1. **Tooling and editor UX:** designers see clean, tailored inspectors that
+   match what an object actually is, without the clutter of large component
+   lists. The editor guides them toward valid objects instead of letting them
+   assemble broken ones.
+2. **Safety:** entire categories of bugs disappear, such as missing components,
+   incompatible combinations, and scripts reaching for data the object does not
+   have.
+3. **Performance:** the engine knows exactly which data belongs to which type,
+   so it stores each type's data contiguously and processes it without
+   pointer-chasing or component lookups.
+4. **Clarity:** "what is this object?" always has a single, immediate answer.
+
+---------------------------------------------------------------------------------
+
+## 6. Glossary
+
+* **Type:** the fixed identity of an object: native data, native API,
+  capabilities.
+* **Native field / native API:** the data and operations a type owns by
+  definition.
+* **Capability:** a domain a type natively participates in; the currency of
+  behavior compatibility.
+* **Behavior:** a modular logic block with a declared scope (required
+  capabilities and/or allowed types).
+* **Scope:** the conditions a host type must meet for a behavior to attach.
+* **EmptyObject:** the type with no specialization; the home of standalone logic
+  and the universal grouping parent.
+
+How each part is implemented: Docs/Architecture/ObjectModel.md

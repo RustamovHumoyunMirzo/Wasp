@@ -1,0 +1,23 @@
+#include "RenderBackendFactory.h"
+
+#include "Null/NullRenderBackend.h"
+
+namespace wasp {
+
+Result CreateRenderBackend(WaspRenderBackend kind, std::unique_ptr<RenderBackend>& out) {
+    switch (kind) {
+    case WASP_RENDER_BACKEND_NULL:
+        out = std::make_unique<NullRenderBackend>();
+        return Result::Ok();
+    case WASP_RENDER_BACKEND_THEFORGE:
+#if defined(WASP_WITH_THEFORGE)
+        out = CreateTheForgeBackend();
+        return Result::Ok();
+#else
+        return {ErrorCode::NotSupported, "Wasp3D was built without the TheForge backend (WASP_WITH_THEFORGE=OFF)"};
+#endif
+    }
+    return {ErrorCode::InvalidArgument, "unknown render backend"};
+}
+
+} // namespace wasp

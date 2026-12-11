@@ -1,0 +1,71 @@
+#include "DynamicLibrary.h"
+
+#if defined(_WIN32)
+#    include <windows.h>
+#else
+#    include <dlfcn.h>
+#endif
+
+#include <cstring>
+#include <filesystem>
+
+namespace wasp {
+
+#if defined(_WIN32)
+
+bool DynamicLibrary::Open(const std::string& utf8Path) {
+    Close();
+    const std::filesystem::path path(reinterpret_cast<const char8_t*>(utf8Path.c_str()));
+    m_handle = reinterpret_cast<void*>(::LoadLibraryW(path.wstring().c_str()));
+    return m_handle != nullptr;
+}
+
+void DynamicLibrary::Close() {
+    if (m_handle) ::FreeLibrary(reinterpret_cast<HMODULE>(m_handle));
+    m_handle = nullptr;
+}
+
+void* DynamicLibrary::Symbol(const char* name) const {
+    if (!m_handle) return nullptr;
+    const FARPROC proc = ::GetProcAddress(reinterpret_cast<HMODULE>(m_handle), name);
+    void* symbol = nullptr;
+    static_assert(sizeof(symbol) == sizeof(proc));
+    std::memcpy(&symbol, &proc, sizeof(symbol)); // function -> object pointer without UB warnings
+    return symbol;
+}
+
+const char* DynamicLibrary::Extension() { return ".dll"; }
+
+std::string DynamicLibrary::LastError() { return "Win32 error " + std::to_string(::GetLastError()); }
+
+#else
+
+bool DynamicLibrary::Open(const std::string& utf8Path) {
+    Close();
+    m_handle = ::dlopen(utf8Path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    return m_handle != nullptr;
+}
+
+void DynamicLibrary::Close() {
+    if (m_handle) ::dlclose(m_handle);
+    m_handle = nullptr;
+}
+
+void* DynamicLibrary::Symbol(const char* name) const { return m_handle ? ::dlsym(m_handle, name) : nullptr; }
+
+const char* DynamicLibrary::Extension() {
+#    if defined(__APPLE__)
+    return ".dylib";
+#    else
+    return ".so";
+#    endif
+}
+
+std::string DynamicLibrary::LastError() {
+    const char* error = ::dlerror();
+    return error ? error : "unknown error";
+}
+
+#endif
+
+} // namespace wasp

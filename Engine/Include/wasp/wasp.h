@@ -1,0 +1,289 @@
+/*
+ * wasp.h - the stable C ABI of Wasp3D.
+ *
+ * This is the ONLY interface that scripting-language plugins, the editor process
+ * and foreign-language bindings (C#, Python, Rust, ...) may depend on. It is:
+ *   - plain C11, compiler- and standard-library-independent;
+ *   - reflection-driven: object types, fields, methods and behaviors are discovered
+ *     at runtime, so adding a field in C++ makes it reachable from every language
+ *     without touching any binding code;
+ *   - versioned with WASP_API_VERSION. Additive changes keep the version; any
+ *     breaking change bumps it (see Docs/Architecture/CApi.md).
+ *
+ * Conventions:
+ *   - Functions that can fail return WaspResult. On failure wasp_last_error()
+ *     returns a human-readable message (thread-local, valid until the next call).
+ *   - Opaque pointers (WaspType, WaspField, ...) stay valid for the engine lifetime.
+ *   - String values returned by the engine point into engine memory and stay valid
+ *     until the owning object is modified or destroyed. Copy them if you keep them.
+ *   - The API is single-threaded (main thread) until the job system lands.
+ */
+#ifndef WASP_H
+#define WASP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "wasp_export.h"
+
+#define WASP_API_VERSION 1u
+
+/* ------------------------------------------------------------------------- */
+/* Opaque handles                                                            */
+/* ------------------------------------------------------------------------- */
+
+typedef struct WaspEngine WaspEngine;
+typedef struct WaspScene WaspScene;
+typedef struct WaspType WaspType;                 /* object type: Camera, MeshObject, ... */
+typedef struct WaspField WaspField;               /* reflected field of a type            */
+typedef struct WaspMethod WaspMethod;             /* reflected method of a type           */
+typedef struct WaspBehaviorType WaspBehaviorType; /* registered behavior                  */
+
+/* Generational object handle. 0 is never a valid object. */
+typedef uint64_t WaspObjectId;
+#define WASP_NULL_OBJECT ((WaspObjectId)0)
+
+/* ------------------------------------------------------------------------- */
+/* Results                                                                   */
+/* ------------------------------------------------------------------------- */
+
+typedef enum WaspResult {
+    WASP_OK = 0,
+    WASP_ERROR_INVALID_ARGUMENT = 1,
+    WASP_ERROR_NOT_FOUND = 2,
+    WASP_ERROR_INVALID_HANDLE = 3,
+    WASP_ERROR_TYPE_MISMATCH = 4,
+    WASP_ERROR_READ_ONLY = 5,
+    WASP_ERROR_INCOMPATIBLE_BEHAVIOR = 6,
+    WASP_ERROR_ALREADY_EXISTS = 7,
+    WASP_ERROR_NOT_SUPPORTED = 8,
+    WASP_ERROR_OUT_OF_MEMORY = 9,
+    WASP_ERROR_VERSION_MISMATCH = 10,
+    WASP_ERROR_INTERNAL = 11
+} WaspResult;
+
+/* ------------------------------------------------------------------------- */
+/* Values                                                                    */
+/* ------------------------------------------------------------------------- */
+
+/* Script-facing value types. Native storage may be narrower (float, int32);
+ * the reflection layer converts. */
+typedef enum WaspValueType {
+    WASP_VALUE_NONE = 0,
+    WASP_VALUE_BOOL = 1,
+    WASP_VALUE_INT = 2,    /* int64  */
+    WASP_VALUE_FLOAT = 3,  /* double */
+    WASP_VALUE_VEC2 = 4,
+    WASP_VALUE_VEC3 = 5,
+    WASP_VALUE_VEC4 = 6,
+    WASP_VALUE_QUAT = 7,   /* x, y, z, w */
+    WASP_VALUE_COLOR = 8,  /* r, g, b, a (linear) */
+    WASP_VALUE_STRING = 9, /* UTF-8, not necessarily NUL-terminated */
+    WASP_VALUE_OBJECT = 10,
+    WASP_VALUE_COUNT_
+} WaspValueType;
+
+typedef struct WaspStringView {
+    const char* data;
+    size_t length;
+} WaspStringView;
+
+typedef struct WaspValue {
+    WaspValueType type;
+    union {
+        int32_t boolean;
+        int64_t integer;
+        double number;
+        float vec[4];
+        WaspStringView string;
+        WaspObjectId object;
+    } as;
+} WaspValue;
+
+/* ------------------------------------------------------------------------- */
+/* Capabilities (TBA): what an object type natively is able to do.           */
+/* A behavior may attach only if the type has every capability it requires.  */
+/* ------------------------------------------------------------------------- */
+
+typedef uint64_t WaspCapabilities;
+#define WASP_CAP_TRANSFORM   ((WaspCapabilities)1 << 0) /* has a place in the scene graph (all types)   */
+#define WASP_CAP_LOGIC       ((WaspCapabilities)1 << 1) /* hosts standalone game logic (EmptyObject)    */
+#define WASP_CAP_CAMERA      ((WaspCapabilities)1 << 2) /* produces a view                              */
+#define WASP_CAP_RENDERABLE  ((WaspCapabilities)1 << 3) /* draws geometry                               */
+#define WASP_CAP_PHYSICS     ((WaspCapabilities)1 << 4) /* can carry a physical body                    */
+#define WASP_CAP_GUI         ((WaspCapabilities)1 << 5) /* lives in a GUI layout                        */
+#define WASP_CAP_TEXT        ((WaspCapabilities)1 << 6) /* displays text                                */
+#define WASP_CAP_INTERACTIVE ((WaspCapabilities)1 << 7) /* receives pointer/keyboard interaction        */
+#define WASP_CAP_AUDIO       ((WaspCapabilities)1 << 8) /* emits sound                                  */
+/* Bits 32..63 are reserved for game/plugin-defined capabilities. */
+#define WASP_CAP_USER_FIRST  ((WaspCapabilities)1 << 32)
+
+/* Field flags */
+#define WASP_FIELD_READ_ONLY 0x1u /* visible but not writable from editor/scripts */
+#define WASP_FIELD_HIDDEN    0x2u /* not shown in the editor inspector            */
+#define WASP_FIELD_NO_SCRIPT 0x4u /* not reachable from scripting languages       */
+#define WASP_FIELD_TRANSIENT 0x8u /* not serialized                               */
+
+/* ------------------------------------------------------------------------- */
+/* Engine                                                                    */
+/* ------------------------------------------------------------------------- */
+
+typedef enum WaspLogLevel {
+    WASP_LOG_TRACE = 0,
+    WASP_LOG_INFO = 1,
+    WASP_LOG_WARNING = 2,
+    WASP_LOG_ERROR = 3
+} WaspLogLevel;
+
+typedef void (*WaspLogCallback)(void* userData, WaspLogLevel level, const char* message);
+
+typedef enum WaspRenderBackend {
+    WASP_RENDER_BACKEND_NULL = 0,     /* headless: no GPU work (tests, servers, tools) */
+    WASP_RENDER_BACKEND_THEFORGE = 1  /* TheForge: D3D12 / Vulkan / Metal             */
+} WaspRenderBackend;
+
+typedef struct WaspEngineDesc {
+    uint32_t apiVersion;         /* must be WASP_API_VERSION                                    */
+    const char* appName;         /* optional                                                    */
+    const char* pluginDirectory; /* folder scanned for WaspScript* plugins; NULL = do not load  */
+    WaspRenderBackend renderBackend;
+    WaspLogCallback logCallback; /* optional; default prints to stdout/stderr                  */
+    void* logUserData;
+} WaspEngineDesc;
+
+WASP_C_API uint32_t wasp_api_version(void);
+WASP_C_API const char* wasp_version_string(void);
+WASP_C_API const char* wasp_last_error(void);
+WASP_C_API const char* wasp_result_string(WaspResult result);
+
+WASP_C_API WaspResult wasp_engine_create(const WaspEngineDesc* desc, WaspEngine** outEngine);
+WASP_C_API void wasp_engine_destroy(WaspEngine* engine);
+/* Advances every scene: behaviors start/update, transforms resolve, frame renders. */
+WASP_C_API void wasp_engine_tick(WaspEngine* engine, float deltaSeconds);
+WASP_C_API void wasp_log(WaspEngine* engine, WaspLogLevel level, const char* message);
+
+/* ------------------------------------------------------------------------- */
+/* Scenes and objects                                                        */
+/* ------------------------------------------------------------------------- */
+
+WASP_C_API WaspResult wasp_scene_create(WaspEngine* engine, const char* name, WaspScene** outScene);
+WASP_C_API void wasp_scene_destroy(WaspEngine* engine, WaspScene* scene);
+WASP_C_API uint32_t wasp_scene_object_count(const WaspScene* scene);
+
+/* Creates an object of a concrete type by name ("Camera", "MeshObject", ...). */
+WASP_C_API WaspResult wasp_object_create(WaspScene* scene, const char* typeName, const char* name,
+                                         WaspObjectId parent, WaspObjectId* outObject);
+/* Destroys the object and all of its children. Deferred if called during a tick. */
+WASP_C_API void wasp_object_destroy(WaspScene* scene, WaspObjectId object);
+WASP_C_API int wasp_object_is_alive(const WaspScene* scene, WaspObjectId object);
+WASP_C_API const WaspType* wasp_object_type(const WaspScene* scene, WaspObjectId object);
+
+/* Any object may parent any other (TBA pillar D); only cycles are rejected. */
+WASP_C_API WaspResult wasp_object_set_parent(WaspScene* scene, WaspObjectId object, WaspObjectId parent);
+WASP_C_API WaspObjectId wasp_object_parent(const WaspScene* scene, WaspObjectId object);
+WASP_C_API WaspObjectId wasp_object_first_child(const WaspScene* scene, WaspObjectId object);
+WASP_C_API WaspObjectId wasp_object_next_sibling(const WaspScene* scene, WaspObjectId object);
+/* Iterates root objects: pass WASP_NULL_OBJECT to get the first root. */
+WASP_C_API WaspObjectId wasp_scene_next_root(const WaspScene* scene, WaspObjectId previousRoot);
+
+/* Field access by name (convenient) or by WaspField (fast, cache the pointer). */
+WASP_C_API WaspResult wasp_object_get(const WaspScene* scene, WaspObjectId object, const char* field, WaspValue* outValue);
+WASP_C_API WaspResult wasp_object_set(WaspScene* scene, WaspObjectId object, const char* field, const WaspValue* value);
+WASP_C_API WaspResult wasp_object_get_field(const WaspScene* scene, WaspObjectId object, const WaspField* field, WaspValue* outValue);
+WASP_C_API WaspResult wasp_object_set_field(WaspScene* scene, WaspObjectId object, const WaspField* field, const WaspValue* value);
+
+/* Calls a native method of the object's type, e.g. AudioEmitter.play(). */
+WASP_C_API WaspResult wasp_object_call(WaspScene* scene, WaspObjectId object, const char* method,
+                                       const WaspValue* args, uint32_t argCount, WaspValue* outReturn);
+
+/* ------------------------------------------------------------------------- */
+/* Reflection                                                                */
+/* ------------------------------------------------------------------------- */
+
+WASP_C_API uint32_t wasp_type_count(const WaspEngine* engine);
+WASP_C_API const WaspType* wasp_type_at(const WaspEngine* engine, uint32_t index);
+WASP_C_API const WaspType* wasp_type_find(const WaspEngine* engine, const char* name);
+WASP_C_API const char* wasp_type_name(const WaspType* type);
+WASP_C_API const WaspType* wasp_type_parent(const WaspType* type);
+WASP_C_API WaspCapabilities wasp_type_capabilities(const WaspType* type);
+WASP_C_API int wasp_type_is_abstract(const WaspType* type);
+WASP_C_API int wasp_type_is_a(const WaspType* type, const WaspType* base);
+
+/* Fields include inherited ones; base-type fields come first. */
+WASP_C_API uint32_t wasp_type_field_count(const WaspType* type);
+WASP_C_API const WaspField* wasp_type_field_at(const WaspType* type, uint32_t index);
+WASP_C_API const WaspField* wasp_type_find_field(const WaspType* type, const char* name);
+WASP_C_API const char* wasp_field_name(const WaspField* field);
+WASP_C_API WaspValueType wasp_field_value_type(const WaspField* field);
+WASP_C_API uint32_t wasp_field_flags(const WaspField* field);
+WASP_C_API const char* wasp_field_tooltip(const WaspField* field);
+
+/* Methods include inherited ones. */
+WASP_C_API uint32_t wasp_type_method_count(const WaspType* type);
+WASP_C_API const WaspMethod* wasp_type_method_at(const WaspType* type, uint32_t index);
+WASP_C_API const WaspMethod* wasp_type_find_method(const WaspType* type, const char* name);
+WASP_C_API const char* wasp_method_name(const WaspMethod* method);
+WASP_C_API WaspValueType wasp_method_return_type(const WaspMethod* method);
+WASP_C_API uint32_t wasp_method_param_count(const WaspMethod* method);
+WASP_C_API const char* wasp_method_param_name(const WaspMethod* method, uint32_t index);
+WASP_C_API WaspValueType wasp_method_param_type(const WaspMethod* method, uint32_t index);
+
+/* ------------------------------------------------------------------------- */
+/* Behaviors                                                                 */
+/* ------------------------------------------------------------------------- */
+
+/* Callbacks receive the registration's userData first. 'instance' is whatever
+ * create() returned (a C++ object, a script VM reference, ...). */
+typedef void* (*WaspBehaviorCreateFn)(void* userData, WaspScene* scene, WaspObjectId owner);
+typedef void (*WaspBehaviorDestroyFn)(void* userData, void* instance);
+typedef void (*WaspBehaviorStartFn)(void* userData, void* instance, WaspScene* scene, WaspObjectId owner);
+typedef void (*WaspBehaviorUpdateFn)(void* userData, void* instance, WaspScene* scene, WaspObjectId owner, float deltaSeconds);
+typedef WaspResult (*WaspPropertyGetFn)(void* propertyUserData, const void* instance, WaspValue* outValue);
+typedef WaspResult (*WaspPropertySetFn)(void* propertyUserData, void* instance, const WaspValue* value);
+
+typedef struct WaspPropertyDesc {
+    const char* name;
+    WaspValueType type;
+    uint32_t flags; /* WASP_FIELD_* */
+    const char* tooltip;
+    void* userData;
+    WaspPropertyGetFn get;
+    WaspPropertySetFn set; /* NULL = read-only */
+} WaspPropertyDesc;
+
+typedef struct WaspBehaviorDesc {
+    const char* name;                  /* unique, e.g. "Spinner"                         */
+    const char* language;              /* "native", "lua", "csharp", ...                 */
+    WaspCapabilities requiredCaps;     /* host type must have all of these               */
+    const char* const* allowedTypes;   /* optional whitelist of type names (and subtypes)*/
+    uint32_t allowedTypeCount;
+    const WaspPropertyDesc* properties;
+    uint32_t propertyCount;
+    void* userData;
+    WaspBehaviorCreateFn create;       /* required */
+    WaspBehaviorDestroyFn destroy;     /* required */
+    WaspBehaviorStartFn onStart;       /* optional */
+    WaspBehaviorUpdateFn onUpdate;     /* optional */
+    WaspBehaviorStartFn onDestroy;     /* optional: called before destroy, object still alive */
+} WaspBehaviorDesc;
+
+WASP_C_API WaspResult wasp_behavior_register(WaspEngine* engine, const WaspBehaviorDesc* desc,
+                                             const WaspBehaviorType** outBehavior);
+WASP_C_API const WaspBehaviorType* wasp_behavior_find(const WaspEngine* engine, const char* name);
+WASP_C_API uint32_t wasp_behavior_count(const WaspEngine* engine);
+WASP_C_API const WaspBehaviorType* wasp_behavior_at(const WaspEngine* engine, uint32_t index);
+WASP_C_API const char* wasp_behavior_name(const WaspBehaviorType* behavior);
+WASP_C_API const char* wasp_behavior_language(const WaspBehaviorType* behavior);
+/* The design-time compatibility check the editor uses to filter its "Add Behavior" list. */
+WASP_C_API int wasp_behavior_can_attach(const WaspBehaviorType* behavior, const WaspType* type);
+
+WASP_C_API WaspResult wasp_object_add_behavior(WaspScene* scene, WaspObjectId object, const WaspBehaviorType* behavior);
+WASP_C_API WaspResult wasp_object_remove_behavior(WaspScene* scene, WaspObjectId object, uint32_t behaviorIndex);
+WASP_C_API uint32_t wasp_object_behavior_count(const WaspScene* scene, WaspObjectId object);
+WASP_C_API const WaspBehaviorType* wasp_object_behavior_at(const WaspScene* scene, WaspObjectId object, uint32_t behaviorIndex);
+WASP_C_API WaspResult wasp_object_behavior_get(const WaspScene* scene, WaspObjectId object, uint32_t behaviorIndex,
+                                               const char* property, WaspValue* outValue);
+WASP_C_API WaspResult wasp_object_behavior_set(WaspScene* scene, WaspObjectId object, uint32_t behaviorIndex,
+                                               const char* property, const WaspValue* value);
+
+#endif /* WASP_H */

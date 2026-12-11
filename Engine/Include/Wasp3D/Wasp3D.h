@@ -1,0 +1,9 @@
+#pragma once
+// Umbrella header for the Wasp3D C++ API.
+#include <Wasp3D/Core/Assert.h>
+#include <Wasp3D/Core/Log.h>
+#include <Wasp3D/Objects/BuiltinTypes.h>
+#include <Wasp3D/Reflection/TypeRegistry.h>
+#include <Wasp3D/Runtime/Engine.h>
+#include <Wasp3D/Scene/Scene.h>
+#include <Wasp3D/TBA/BehaviorRegistry.h>

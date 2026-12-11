@@ -1,0 +1,38 @@
+#pragma once
+// RenderBackend: the boundary between the engine and a graphics implementation.
+// The engine core never includes TheForge headers; only the TheForge backend does
+// (Engine/Source/Render/TheForge, milestone M1). Each frame the engine hands the
+// backend the scenes to draw; the backend walks the typed pools (Camera,
+// MeshObject, GUI) through Scene::ForEachOfType.
+#include <Wasp3D/Core/Result.h>
+#include <Wasp3D/Core/Types.h>
+#include <wasp/wasp.h>
+
+#include <memory>
+#include <span>
+
+namespace wasp {
+
+class Scene;
+class Engine;
+
+struct RenderStats {
+    u64 frameIndex = 0;
+    u32 cameras = 0;
+    u32 visibleMeshes = 0;
+    u32 guiElements = 0;
+};
+
+class RenderBackend {
+public:
+    virtual ~RenderBackend() = default;
+
+    virtual const char* Name() const = 0;
+    virtual Result Initialize(Engine& engine) = 0;
+    virtual void Shutdown() = 0;
+    virtual void RenderFrame(std::span<Scene* const> scenes) = 0;
+    virtual const RenderStats& Stats() const = 0;
+};
+
+
+} // namespace wasp
