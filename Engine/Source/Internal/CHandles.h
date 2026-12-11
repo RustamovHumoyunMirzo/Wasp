@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Internal: conversions between C ABI opaque handles and C++ engine objects.
 // The opaque C structs are never defined; pointers are reinterpreted.

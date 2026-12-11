@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 // Implementation of the stable C ABI (wasp.h / wasp_script.h).
 // Every function validates its inputs and never lets a C++ failure escape:
 // errors become WaspResult + wasp_last_error().

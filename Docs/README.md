@@ -20,4 +20,6 @@
 | **Project** | |
 | [Roadmap](Roadmap.md) | Milestones and current status. |
 | [Decision records](Decisions/) | Why things are the way they are. |
+| [Third-party components](ThirdParty.md) | Dependencies and their licenses. |
+| [License](../LICENSE) | GPL-3.0-or-later. |
 | [Changelog](../CHANGELOG.md) | |

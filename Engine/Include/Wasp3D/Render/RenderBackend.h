@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // RenderBackend: the boundary between the engine and a graphics implementation.
 // The engine core never includes TheForge headers; only the TheForge backend does

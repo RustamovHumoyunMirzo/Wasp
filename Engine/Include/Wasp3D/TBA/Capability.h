@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // TBA capabilities: what an object type natively IS able to do. Behaviors declare
 // the capabilities they require; the registry refuses to attach a behavior to a

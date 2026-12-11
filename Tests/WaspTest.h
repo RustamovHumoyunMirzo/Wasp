@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Tiny self-registering test framework (no external dependency).
 //   WASP_TEST(Name) { WASP_CHECK(a == b); WASP_REQUIRE(ptr); }

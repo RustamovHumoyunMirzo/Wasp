@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Headless backend: performs the frame's scene extraction (so it exercises the
 // same data paths the GPU backends use) but submits nothing. Used by tests,

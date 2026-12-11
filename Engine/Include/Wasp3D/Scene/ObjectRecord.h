@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // ObjectRecord: the data EVERY object has, regardless of type. The reflected part
 // (name, active, transform) is exposed as fields of the root "Object" type; the

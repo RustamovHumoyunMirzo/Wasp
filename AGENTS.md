@@ -97,6 +97,19 @@ installed yet, and TheForge requires MSVC on Windows (see `Docs/Guides/Building.
 - Rendering / TheForge work → [`Docs/Architecture/Rendering.md`](Docs/Architecture/Rendering.md)
 - Style → [`Docs/Guides/CodingStandards.md`](Docs/Guides/CodingStandards.md)
 
+## Licensing
+
+Wasp is **GPL-3.0-or-later** ([`LICENSE`](LICENSE), [ADR 0006](Docs/Decisions/0006-license-gplv3.md)).
+
+- Every new source, header and CMake file starts with the SPDX header used in
+  existing files (`SPDX-License-Identifier: GPL-3.0-or-later` +
+  `SPDX-FileCopyrightText: 2026 The Wasp Authors`). C files and `Engine/Include/wasp/`
+  use `/* */` comments.
+- Third-party dependencies must be **GPLv3-compatible** (MIT, BSD, zlib, Apache-2.0,
+  LGPL, GPLv3). Never add GPLv2-only or proprietary code. Record each dependency
+  and its license in `Docs/ThirdParty.md`.
+- Never copy code from sources with unknown or incompatible licenses.
+
 ## Maintenance duties for every change
 
 - Add or adjust tests in `Tests/` for any behavior change.

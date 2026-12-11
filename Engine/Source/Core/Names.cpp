@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 // Human-readable names for enums shared by reflection and TBA.
 #include <Wasp3D/Reflection/Value.h>
 #include <Wasp3D/TBA/Capability.h>

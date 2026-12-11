@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Native (C++) behaviors. Script behaviors are registered through the C ABI
 // (WaspBehaviorDesc); native ones use this base class plus NativeBehaviorBuilder,

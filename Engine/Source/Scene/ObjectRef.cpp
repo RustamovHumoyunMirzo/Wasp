@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #include <Wasp3D/Runtime/Engine.h>
 #include <Wasp3D/Scene/ObjectRef.h>
 #include <Wasp3D/Scene/Scene.h>

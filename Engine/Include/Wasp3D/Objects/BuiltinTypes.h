@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Registration of the engine's built-in TBA object types. Adding a built-in
 // type = header + .cpp in Objects/ + one line in RegisterBuiltinTypes().

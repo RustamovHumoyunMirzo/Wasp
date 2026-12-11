@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+
 # Build options. Every option is prefixed WASP_ and documented in Docs/Guides/Building.md.
 
 option(WASP_BUILD_TESTS   "Build the Wasp unit tests"                         ON)

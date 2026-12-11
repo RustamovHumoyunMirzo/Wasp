@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // GuiElement: abstract base of GUI types. Data shared by every GUI element.
 #include <Wasp3D/Scene/ObjectRef.h>

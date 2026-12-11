@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // ScriptHost: owns scripting languages. Languages arrive as plugins
 // (WaspScript*.dll/.so/.dylib exporting wasp_script_plugin_entry) or are

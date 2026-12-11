@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Umbrella header for the Wasp3D C++ API.
 #include <Wasp3D/Core/Assert.h>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Compile-time helpers that turn member pointers and member functions into
 // reflection entries with zero hand-written glue:

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 The Wasp Authors */
 /*
  * wasp_script.h - scripting-language plugin interface (part of the stable C ABI).
  *

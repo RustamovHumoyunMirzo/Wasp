@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 The Wasp Authors */
 /*
  * HelloWasp - a host that loads Wasp3D through the C ABI only.
  * Prints every reflected type (what an editor inspector or script binder sees),

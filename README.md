@@ -18,5 +18,12 @@ cmake --build --preset ninja-debug
 ctest --preset ninja-debug
 ```
 
+## License
+
+Wasp is free software, licensed under the **GNU General Public License v3.0 or
+later** ([`LICENSE`](LICENSE), SPDX: `GPL-3.0-or-later`). Third-party components
+keep their own licenses (TheForge: Apache-2.0, which is GPLv3-compatible). See
+[`Docs/Decisions/0006-license-gplv3.md`](Docs/Decisions/0006-license-gplv3.md).
+
 Documentation: [`Docs/`](Docs/README.md) · Concept: [`ConceptTBA.txt`](ConceptTBA.txt) ·
 Status: [`Docs/Roadmap.md`](Docs/Roadmap.md) · Contributors and AI agents: [`AGENTS.md`](AGENTS.md)

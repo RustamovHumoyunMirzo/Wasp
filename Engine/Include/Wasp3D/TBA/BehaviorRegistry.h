@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 #include <Wasp3D/Reflection/TypeRegistry.h>
 #include <Wasp3D/TBA/Behavior.h>

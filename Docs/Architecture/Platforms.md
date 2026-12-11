@@ -37,6 +37,15 @@ everywhere.
 You can test the static model on desktop:
 `cmake -B Build/static -DWASP_BUILD_SHARED=OFF` (the test suite runs the same way).
 
+## Licensing note for app stores
+
+Wasp is GPL-3.0-or-later, and a game that links `Wasp3D` is a combined work under
+the GPL. The Apple App Store's terms of use add restrictions that the FSF and
+others consider incompatible with GPLv3 (precedent: VLC was removed in 2011).
+Shipping GPL games on iOS through the App Store therefore carries real legal risk
+unless every copyright holder grants an additional permission. See
+[ADR 0006](../Decisions/0006-license-gplv3.md). Google Play has no such conflict.
+
 ## Scripting constraints per platform
 
 - **iOS**: no JIT (W^X). Script languages must run as interpreters or be

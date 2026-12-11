@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+
 cmake_minimum_required(VERSION 3.24)
 
 project(Wasp

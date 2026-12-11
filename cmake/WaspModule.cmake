@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+
 # Helpers that keep every Wasp target configured the same way.
 #
 #   wasp_add_script_plugin(<name> SOURCES ... [LIBS ...])

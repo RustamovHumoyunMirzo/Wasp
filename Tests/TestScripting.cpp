@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 // Loads the Example language plugin (WaspScriptExample) and drives a
 // script-defined behavior end to end. Shared builds discover it in the bin folder;
 // static builds (iOS) link it and register it the way an iOS host must.

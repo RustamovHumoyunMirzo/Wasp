@@ -3,6 +3,17 @@
 Formatting is enforced by `.clang-format` (run `clang-format -i` on changed files)
 and `.editorconfig`.
 
+## File header
+
+Every source, header and CMake file starts with:
+
+```cpp
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+```
+
+(`/* */` in C files and C ABI headers, `#` in CMake.)
+
 ## C++
 
 - C++20. Namespace `wasp`. No `using namespace` in headers.

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+
 # Unit tests: one executable, many files. Run with `ctest --preset ninja-debug`.
 wasp_add_test(WaspTests SOURCES
     Main.cpp

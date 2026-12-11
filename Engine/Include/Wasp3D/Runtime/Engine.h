@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Engine: the root object of Wasp3D. Owns registries, scenes, the script host
 // and the render backend. One Engine per process is the expected use, but no

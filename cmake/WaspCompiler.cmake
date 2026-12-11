@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+
 # Compiler flags shared by every Wasp target. Applied through the wasp_compile_options
 # interface target so third-party code (TheForge) is not affected.
 

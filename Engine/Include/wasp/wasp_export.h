@@ -1,8 +1,10 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 The Wasp Authors */
 /*
- * Wasp3D symbol export macros. Shared by the C ABI (wasp.h) and the C++ API (Wasp/...).
+ * Wasp3D symbol export macros. Shared by the C ABI (wasp.h) and the C++ API (Wasp3D/...).
  *
  *   WASP_BUILDING_DLL  defined only while compiling Wasp3D itself (set by CMake).
- *   WASP_STATIC        define when linking Wasp3D as a static library (not used today).
+ *   WASP_STATIC        defined (by CMake) when Wasp3D is a static library (WASP_BUILD_SHARED=OFF, iOS).
  */
 #ifndef WASP_EXPORT_H
 #define WASP_EXPORT_H

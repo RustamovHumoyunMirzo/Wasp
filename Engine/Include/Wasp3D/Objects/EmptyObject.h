@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // EmptyObject: the universal wild card. No native data or rendering; it is the
 // only built-in type with Capability::Logic, so it hosts standalone game logic

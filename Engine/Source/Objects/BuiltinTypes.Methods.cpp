@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 // Native API of the built-in object types (the methods behind reflection).
 #include <Wasp3D/Objects/BuiltinTypes.h>
 

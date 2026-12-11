@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Value: the one dynamic value type shared by reflection, the editor and every
 // scripting language. It IS a WaspValue (same layout), so it crosses the C ABI

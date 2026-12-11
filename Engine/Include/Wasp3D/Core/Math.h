@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
 // Minimal POD math used by the object model and the C ABI. These types are
 // storage/interchange types; the TheForge backend converts to its vectormath
