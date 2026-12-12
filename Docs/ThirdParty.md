@@ -5,10 +5,24 @@ Add a row whenever a dependency is added, updated or removed.
 
 | Component | Version | Location | License | Used for |
 |---|---|---|---|---|
-| [TheForge](https://github.com/ConfettiFX/The-Forge) | v1.63 | `ThirdParty/TheForge` (submodule) | Apache-2.0 | rendering backend (milestone M1) |
+| [TheForge](https://github.com/ConfettiFX/The-Forge) | v1.63 | `ThirdParty/TheForge` (submodule) | Apache-2.0 | rendering backend, compiled into `Wasp3D` |
 
 TheForge bundles its own third-party code under `ThirdParty/TheForge/Common_3/*/ThirdParty`.
 Before linking any of it into Wasp, check its license here.
+
+## TheForge's bundled components, as Wasp uses them (Windows / D3D12)
+
+| Component | License | How Wasp uses it |
+|---|---|---|
+| TheForge utilities bundled in the compiled sources (bstrlib, lz4, zstd, stb_ds, cpu_features, D3D12 Memory Allocator, tinyimageformat) | BSD / MIT / Apache-2.0 family | compiled into `Wasp3D` |
+| DirectX Shader Compiler (`dxcompiler.dll`) | University of Illinois/NCSA | linked (import library), shipped next to the binaries |
+| AMD GPU Services (`amd_ags_x64.dll`) | MIT | linked (import library), shipped next to the binaries |
+| D3D12 Agility SDK headers | MIT (`LICENSE-CODE.txt`) | compile time |
+| D3D12 Agility SDK runtime (`D3D12/D3D12Core.dll`, `d3d12SDKLayers.dll`) | Microsoft Software License Terms | **not linked**. Copied to `bin/D3D12/` and loaded only by hosts that opt in with `WASP_D3D12_AGILITY_SDK_EXPORTS()`; without it the OS D3D12 runtime is used. Whoever distributes a game decides whether to bundle it |
+| NVIDIA NVAPI (`nvapi64.lib`) | NVIDIA proprietary | **not linked**: replaced by `Engine/Source/Render/TheForge/TheForgeVendorStubs.c` |
+| Microsoft WinPixEventRuntime | Microsoft proprietary | **not linked**: replaced by the same stubs (no PIX markers) |
+| `dxil.dll` (DXC signing) | Microsoft proprietary | not shipped; only TheForge's build-time shader compiler uses it, from the submodule |
+| Python 3.6 embeddable (`Tools/python-3.6.0-embed-amd64`), FSL compiler | PSF / Apache-2.0 | build time only |
 
 Build-time only (not distributed): CMake, Ninja, the C/C++ toolchain. MinGW
 runtime DLLs copied next to binaries (`libstdc++`, `libgcc_s`, `libwinpthread`)

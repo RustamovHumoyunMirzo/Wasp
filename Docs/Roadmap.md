@@ -1,6 +1,6 @@
 # Roadmap
 
-## M0: Core runtime foundation ✅ (current)
+## M0: Core runtime foundation ✅
 - [x] Build system (CMake presets, warnings as errors, MinGW runtime handling)
 - [x] `Wasp3D` shared library, stable C ABI v1, C++ API
 - [x] TBA object model: types, capabilities, behaviors, compatibility rules
@@ -12,12 +12,15 @@
 - [x] TheForge submodule (v1.63)
 - [x] Platform layer: detection macros, static linking model for iOS (runtime-only target)
 
-## M1: TheForge rendering
-- [ ] Install MSVC (Windows) and build the TheForge OS and Renderer libraries from CMake
-- [ ] FSL shader compilation in the build
-- [ ] TheForge backend: device, swapchain, forward pass drawing `MeshObject`s per `Camera`
-- [ ] Host-provided native window handle (ABI addition + ADR)
-- [ ] Linux (Vulkan), macOS (Metal), Android (Vulkan) and iOS (Metal) runtime builds
+## M1: TheForge rendering (current)
+- [x] MSVC build; TheForge built as a CMake static library (D3D12), no TheForge edits (ADR 0008)
+- [x] FSL shader compilation in the build (`wasp_add_fsl_shaders`)
+- [x] TheForge backend: device, swapchain, reverse-Z depth, instanced forward pass drawing `MeshObject`s per `Camera` (priority, clear color), built-in cube/plane/sphere
+- [x] Host-provided render surface: `wasp_engine_set_render_surface` / `resize` / `render_stats` (ADR 0007)
+- [x] `HelloWaspWindow` C host + GPU smoke test (`ctest -L gpu`)
+- [x] Proprietary vendor libraries (NVAPI, PIX) replaced by stubs; license check documented
+- [ ] Device-lost recovery (rebuild renderer on `requestReset`)
+- [ ] Linux (Vulkan), Android (Vulkan), macOS and iOS (Metal) backends and runtime builds
 
 ## M2: Assets and serialization
 - [ ] Reflection-driven scene serialization (text format for diffs + binary for runtime)

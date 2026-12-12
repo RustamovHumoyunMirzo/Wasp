@@ -23,6 +23,8 @@ struct RenderStats {
     u32 cameras = 0;
     u32 visibleMeshes = 0;
     u32 guiElements = 0;
+    u32 drawCalls = 0;      // GPU backends only
+    bool presented = false; // a frame reached the surface
 };
 
 class RenderBackend {
@@ -33,6 +35,10 @@ public:
     virtual Result Initialize(Engine& engine) = 0;
     virtual void Shutdown() = 0;
     virtual void RenderFrame(std::span<Scene* const> scenes) = 0;
+
+    // Host-provided presentation surface (see WaspRenderSurfaceDesc). nullptr detaches.
+    virtual Result SetSurface(const WaspRenderSurfaceDesc* desc) = 0;
+    virtual Result ResizeSurface(u32 width, u32 height) = 0;
     virtual const RenderStats& Stats() const = 0;
 };
 

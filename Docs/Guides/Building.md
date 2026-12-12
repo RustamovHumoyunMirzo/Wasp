@@ -16,7 +16,7 @@ git submodule update --init --depth 1   # TheForge
 | Preset | Generator | Notes |
 |---|---|---|
 | `ninja-debug` / `ninja-release` | Ninja | any host compiler on PATH |
-| `windows-msvc` | Visual Studio 18 2026, x64 | required for TheForge on Windows |
+| `windows-msvc` | Visual Studio 18 2026, x64 | MSVC; turns on the TheForge (Direct3D 12) backend. Build presets `windows-msvc-debug` / `-release` |
 | `macos-xcode` | Xcode | |
 | `ios-xcode` | Xcode, iOS arm64 | runtime only, static libraries, no tests/samples |
 | `android-arm64` | Ninja + NDK toolchain | needs `ANDROID_NDK_HOME`. Produces the runtime `.so` files; package them with Gradle |
@@ -27,8 +27,17 @@ cmake --build --preset ninja-debug
 ctest --preset ninja-debug
 ```
 
-All binaries go to `Build/<preset>/bin/`: `Wasp3D`, `WaspScript*` plugins,
-`HelloWasp`, `WaspTests`.
+All binaries go to `Build/<preset>/bin/` (`bin/<Config>/` with Visual Studio):
+`Wasp3D`, `WaspScript*` plugins, `HelloWasp`, `WaspTests`, and with TheForge also
+`HelloWaspWindow`, `CompiledShaders/`, `gpu.data`, `dxcompiler.dll`,
+`amd_ags_x64.dll` and `D3D12/`.
+
+```sh
+cmake --preset windows-msvc
+cmake --build --preset windows-msvc-debug
+ctest --preset windows-msvc-debug          # add -LE gpu on machines without a desktop/GPU
+Build/windows-msvc/bin/Debug/HelloWaspWindow   # renders until closed; --frames N to auto-exit
+```
 
 ## Options
 
@@ -37,7 +46,7 @@ All binaries go to `Build/<preset>/bin/`: `Wasp3D`, `WaspScript*` plugins,
 | `WASP_BUILD_TESTS` | ON | build `WaspTests` |
 | `WASP_BUILD_SAMPLES` | ON | build `Samples/` |
 | `WASP_BUILD_SHARED` | ON (OFF on iOS) | shared `Wasp3D` + plugins. OFF = static libraries + host-registered languages (the iOS model, testable on desktop) |
-| `WASP_WITH_THEFORGE` | OFF | build the TheForge render backend (milestone M1; stops configuration until then) |
+| `WASP_WITH_THEFORGE` | OFF (ON in `windows-msvc`) | build the TheForge render backend. Windows + MSVC (Direct3D 12) only for now; configuration stops with an explanation elsewhere |
 | `WASP_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` on Wasp targets (not third-party) |
 | `WASP_ENABLE_ASSERTS` | OFF | keep `WASP_ASSERT` in release builds |
 | `WASP_THEFORGE_DIR` | `ThirdParty/TheForge` | TheForge checkout |
@@ -51,6 +60,14 @@ All binaries go to `Build/<preset>/bin/`: `Wasp3D`, `WaspScript*` plugins,
 - **MSVC**: to install it, open the Visual Studio Installer and add the
   "Desktop development with C++" workload (MSVC v14x + Windows SDK). Then use the
   `windows-msvc` preset or a "Developer PowerShell" with the Ninja presets.
+  Verified with MSVC 14.50 (Build Tools 18) and Windows SDK 10.0.26100.
+- **TheForge** builds only with MSVC. Its first build takes a few minutes; shaders
+  are compiled by TheForge's FSL compiler with its embedded Python (no system
+  Python needed). Details and licensing: `Docs/Architecture/Rendering.md`.
+- Debugging crashes without Visual Studio: `cdb.exe` from the Windows SDK
+  (`C:\Program Files (x86)\Windows Kits\10\Debuggers\x64`), e.g.
+  `cdb -g -G -c "kn 25; q" HelloWaspWindow.exe --frames 5`. The D3D12 debug layer
+  writes validation messages to the debugger output.
 
 ## Tests
 
@@ -65,5 +82,6 @@ WASP_TEST(MyFeatureWorks) {
 }
 ```
 
-Tests run from `bin/` so that they can load plugins. Add a new test file to
-`Tests/CMakeLists.txt`.
+Tests run from their executable's folder so that they can load plugins. Add a new
+test file to `Tests/CMakeLists.txt`. Tests that need a GPU and a desktop session
+carry the `gpu` label (`HelloWaspWindowRenders`); exclude them with `ctest -LE gpu`.

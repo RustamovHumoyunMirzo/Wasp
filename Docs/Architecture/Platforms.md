@@ -73,5 +73,5 @@ unless every copyright holder grants an additional permission. See
 | Target | Built in this repo so far |
 |---|---|
 | Windows (MinGW, shared + static) | ✅ builds, tests pass |
-| Windows (MSVC) | ⏳ MSVC not installed on the dev machine yet |
+| Windows (MSVC 14.50, Debug + Release) | ✅ builds with the TheForge D3D12 backend, tests pass, `HelloWaspWindow` renders and presents (D3D12 debug layer: no errors) |
 | Linux, macOS, Android, iOS | ⏳ presets exist; not built yet (needs CI or hosts) |

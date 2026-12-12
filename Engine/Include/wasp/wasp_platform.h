@@ -48,4 +48,27 @@
 #    define WASP_PLATFORM_HAS_EDITOR 1
 #endif
 
+/*
+ * WASP_D3D12_AGILITY_SDK_EXPORTS()
+ * Windows hosts using the TheForge (Direct3D 12) backend put this once, at file
+ * scope, in the *executable* (D3D12 only reads these exports from the .exe). It
+ * selects the Agility SDK runtime that the build copies to <exe dir>/D3D12/;
+ * without it the OS's built-in D3D12 runtime is used. Keep the version equal to
+ * D3D12_AGILITY_SDK_VERSION in cmake/WaspTheForge.cmake. No-op on other platforms.
+ */
+#define WASP_D3D12_AGILITY_SDK_VERSION 715
+#if defined(_WIN32) && defined(__cplusplus)
+#    define WASP_D3D12_AGILITY_SDK_EXPORTS()                                                                  \
+        extern "C" {                                                                                        \
+        __declspec(dllexport) extern const unsigned int D3D12SDKVersion = WASP_D3D12_AGILITY_SDK_VERSION; \
+        __declspec(dllexport) extern const char* D3D12SDKPath = ".\\D3D12\\";                          \
+        }
+#elif defined(_WIN32)
+#    define WASP_D3D12_AGILITY_SDK_EXPORTS()                                                    \
+        __declspec(dllexport) const unsigned int D3D12SDKVersion = WASP_D3D12_AGILITY_SDK_VERSION; \
+        __declspec(dllexport) const char* D3D12SDKPath = ".\\D3D12\\";
+#else
+#    define WASP_D3D12_AGILITY_SDK_EXPORTS()
+#endif
+
 #endif /* WASP_PLATFORM_H */

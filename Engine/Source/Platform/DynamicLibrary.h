@@ -40,6 +40,9 @@ public:
 
     static const char* Extension(); // ".dll", ".so" or ".dylib"
     static std::string LastError();
+    // UTF-8 directory (with trailing separator) of the binary that contains Wasp3D:
+    // the DLL/.so/.dylib when shared, the executable when linked statically.
+    static std::string ThisModuleDirectory();
 
 private:
     void* m_handle = nullptr;

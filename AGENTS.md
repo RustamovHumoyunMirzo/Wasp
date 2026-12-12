@@ -19,7 +19,9 @@ Engineering view of it: [`Docs/Architecture/ObjectModel.md`](Docs/Architecture/O
 - **Any object may parent any other.** Only cycles are rejected.
 
 Runtime = `Wasp3D` shared library (`Wasp3D.dll` / `.so` / `.dylib`). Rendering
-will use **TheForge** (`ThirdParty/TheForge`, git submodule pinned to v1.63).
+uses **TheForge** (`ThirdParty/TheForge`, git submodule pinned to v1.63): the
+Direct3D 12 backend works on Windows/MSVC; Vulkan and Metal are next (M1).
+The host owns windows and passes a surface to the engine (ADR 0007).
 **Platforms** ([details](Docs/Architecture/Platforms.md)):
 
 | | Windows | Linux | macOS | Android | iOS |
@@ -38,7 +40,8 @@ with `WASP_BUILD_SHARED=OFF`, and the host registers languages itself.
 | `Engine/Include/Wasp3D/` | C++ API (same-toolchain consumers only). Layout mirrors `Engine/Source/`. |
 | `Engine/Source/` | Engine implementation. `Internal/` and `Platform/` are private. |
 | `Scripting/<Lang>/` | One scripting-language plugin per folder (`WaspScript<Lang>`). `Example/` is the reference. |
-| `Samples/` | Hosts. `HelloWasp` is pure C, which proves the C ABI is sufficient. |
+| `Samples/` | Hosts in pure C, which proves the C ABI is sufficient. `HelloWasp` (console, Null renderer), `HelloWaspWindow` (Win32 window, TheForge). |
+| `Engine/Shaders/FSL/` | Engine shaders in TheForge's FSL, compiled at build time (`shaders.list`). |
 | `Tests/` | Unit tests (`WaspTests`, self-contained framework in `WaspTest.h`). |
 | `Docs/` | Architecture, guides, decision records (ADRs), roadmap. Index: `Docs/README.md`. |
 | `cmake/` | Build modules (`WaspOptions`, `WaspCompiler`, `WaspModule`, `WaspTheForge`). |
@@ -53,9 +56,18 @@ ctest --preset ninja-debug
 Build/ninja-debug/bin/HelloWasp        # smoke test through the C ABI
 ```
 
-Warnings are errors (`WASP_WARNINGS_AS_ERRORS=ON`). Fix them, do not silence them.
-On this Windows machine the available compiler is MinGW g++ 15; MSVC is not
-installed yet, and TheForge requires MSVC on Windows (see `Docs/Guides/Building.md`).
+Rendering changes also need the MSVC build (TheForge does not build with MinGW):
+
+```sh
+cmake --preset windows-msvc                  # WASP_WITH_THEFORGE=ON
+cmake --build --preset windows-msvc-debug
+ctest --preset windows-msvc-debug            # includes the `gpu`-labelled HelloWaspWindow test
+```
+
+Warnings are errors (`WASP_WARNINGS_AS_ERRORS=ON`). Fix them, do not silence them
+(TheForge's own sources are exempt). On this Windows machine both MinGW g++ 15
+(default Ninja presets, Null renderer) and MSVC 14.50 Build Tools (`windows-msvc`)
+are installed. Static check: configure with `-DWASP_BUILD_SHARED=OFF`.
 
 ## Architectural rules (non-negotiable)
 
@@ -108,6 +120,9 @@ Wasp is **GPL-3.0-or-later** ([`LICENSE`](LICENSE), [ADR 0006](Docs/Decisions/00
 - Third-party dependencies must be **GPLv3-compatible** (MIT, BSD, zlib, Apache-2.0,
   LGPL, GPLv3). Never add GPLv2-only or proprietary code. Record each dependency
   and its license in `Docs/ThirdParty.md`.
+- This includes code that TheForge bundles: NVAPI and WinPixEventRuntime are
+  proprietary and replaced by stubs (`TheForgeVendorStubs.c`, ADR 0008). Check
+  every vendor library TheForge pulls in for a new platform the same way.
 - Never copy code from sources with unknown or incompatible licenses.
 
 ## Maintenance duties for every change

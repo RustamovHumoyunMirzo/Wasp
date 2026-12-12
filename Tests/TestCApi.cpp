@@ -112,3 +112,48 @@ WASP_TEST(CApiBehaviorRegistration) {
     wasp_engine_tick(f.engine, 0.016f);
     WASP_CHECK(g_cUpdates == 1);
 }
+
+WASP_TEST(CApiRenderSurfaceAndStats) {
+    CApiFixture f;
+    WASP_REQUIRE(f.scene);
+    WASP_CHECK(std::strcmp(wasp_engine_renderer_name(f.engine), "Null") == 0);
+
+    WaspObjectId cam = WASP_NULL_OBJECT, mesh = WASP_NULL_OBJECT, hidden = WASP_NULL_OBJECT;
+    WASP_REQUIRE(wasp_object_create(f.scene, "Camera", "Cam", WASP_NULL_OBJECT, &cam) == WASP_OK);
+    WASP_REQUIRE(wasp_object_create(f.scene, "MeshObject", "Box", WASP_NULL_OBJECT, &mesh) == WASP_OK);
+    WASP_REQUIRE(wasp_object_create(f.scene, "MeshObject", "Hidden", WASP_NULL_OBJECT, &hidden) == WASP_OK);
+    WaspValue v{};
+    v.type = WASP_VALUE_BOOL;
+    v.as.boolean = 0;
+    WASP_CHECK(wasp_object_set(f.scene, hidden, "visible", &v) == WASP_OK);
+
+    // MeshObject.color is reflected like every other field.
+    v = {};
+    v.type = WASP_VALUE_COLOR;
+    v.as.vec[0] = 1.f;
+    v.as.vec[3] = 1.f;
+    WASP_CHECK(wasp_object_set(f.scene, mesh, "color", &v) == WASP_OK);
+    WaspValue out{};
+    WASP_CHECK(wasp_object_get(f.scene, mesh, "color", &out) == WASP_OK);
+    WASP_CHECK(out.type == WASP_VALUE_COLOR && out.as.vec[0] == 1.f && out.as.vec[1] == 0.f);
+
+    // The Null backend accepts surfaces but never presents.
+    WaspRenderSurfaceDesc surface{};
+    surface.type = WASP_SURFACE_WIN32;
+    surface.width = 64;
+    surface.height = 64;
+    WASP_CHECK(wasp_engine_set_render_surface(f.engine, &surface) == WASP_OK);
+    WASP_CHECK(wasp_engine_resize_render_surface(f.engine, 32, 32) == WASP_OK);
+    WASP_CHECK(wasp_engine_set_render_surface(f.engine, nullptr) == WASP_OK);
+    WASP_CHECK(wasp_engine_set_render_surface(nullptr, &surface) == WASP_ERROR_INVALID_ARGUMENT);
+
+    wasp_engine_tick(f.engine, 1.f / 60.f);
+    WaspRenderStats stats{};
+    WASP_REQUIRE(wasp_engine_render_stats(f.engine, &stats) == WASP_OK);
+    WASP_CHECK(stats.frameIndex == 1);
+    WASP_CHECK(stats.cameras == 1);
+    WASP_CHECK(stats.visibleMeshes == 1);
+    WASP_CHECK(stats.drawCalls == 0);
+    WASP_CHECK(stats.presented == 0);
+    WASP_CHECK(wasp_engine_render_stats(f.engine, nullptr) == WASP_ERROR_INVALID_ARGUMENT);
+}

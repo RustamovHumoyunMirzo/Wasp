@@ -165,6 +165,51 @@ WASP_C_API void wasp_engine_tick(WaspEngine* engine, float deltaSeconds);
 WASP_C_API void wasp_log(WaspEngine* engine, WaspLogLevel level, const char* message);
 
 /* ------------------------------------------------------------------------- */
+/* Render surface (added in API v1, additive)                                */
+/* The host owns windows; the engine renders into the surface it is given.    */
+/* Without a surface the engine updates scenes but presents nothing.          */
+/* ------------------------------------------------------------------------- */
+
+typedef enum WaspSurfaceType {
+    WASP_SURFACE_NONE = 0,
+    WASP_SURFACE_WIN32 = 1,   /* window = HWND                                   */
+    WASP_SURFACE_XLIB = 2,    /* display = Display*, window = (void*)(uintptr_t)Window */
+    WASP_SURFACE_WAYLAND = 3, /* display = wl_display*, window = wl_surface*     */
+    WASP_SURFACE_COCOA = 4,   /* window = NSView* (layer-backed, CAMetalLayer)    */
+    WASP_SURFACE_ANDROID = 5, /* window = ANativeWindow*                          */
+    WASP_SURFACE_UIKIT = 6    /* window = UIView* (CAMetalLayer)                  */
+} WaspSurfaceType;
+
+typedef struct WaspRenderSurfaceDesc {
+    WaspSurfaceType type;
+    void* window;
+    void* display;    /* only for XLIB / WAYLAND */
+    uint32_t width;   /* drawable size in pixels */
+    uint32_t height;
+    int32_t vsync;    /* non-zero: wait for vertical blank */
+} WaspRenderSurfaceDesc;
+
+/* Attaches (or with desc == NULL detaches) the surface frames are presented to.
+ * Returns WASP_ERROR_NOT_SUPPORTED if the render backend cannot use this surface type. */
+WASP_C_API WaspResult wasp_engine_set_render_surface(WaspEngine* engine, const WaspRenderSurfaceDesc* desc);
+/* Call when the drawable size changes (window resize, rotation). 0x0 pauses presentation. */
+WASP_C_API WaspResult wasp_engine_resize_render_surface(WaspEngine* engine, uint32_t width, uint32_t height);
+
+/* What the last wasp_engine_tick() rendered. */
+typedef struct WaspRenderStats {
+    uint64_t frameIndex;
+    uint32_t cameras;       /* active cameras                         */
+    uint32_t visibleMeshes; /* active, visible MeshObjects            */
+    uint32_t guiElements;
+    uint32_t drawCalls;     /* GPU backends only                      */
+    int32_t presented;      /* non-zero if the frame reached a surface */
+} WaspRenderStats;
+
+WASP_C_API WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* outStats);
+/* Human-readable backend name, e.g. "Null" or "TheForge (Direct3D 12)". */
+WASP_C_API const char* wasp_engine_renderer_name(const WaspEngine* engine);
+
+/* ------------------------------------------------------------------------- */
 /* Scenes and objects                                                        */
 /* ------------------------------------------------------------------------- */
 

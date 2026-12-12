@@ -35,10 +35,13 @@
     },
     {
       "name": "windows-msvc",
-      "displayName": "Visual Studio (MSVC, x64)",
+      "displayName": "Visual Studio (MSVC, x64, TheForge / Direct3D 12)",
       "inherits": "base",
       "generator": "Visual Studio 18 2026",
       "architecture": "x64",
+      "cacheVariables": {
+        "WASP_WITH_THEFORGE": "ON"
+      },
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",

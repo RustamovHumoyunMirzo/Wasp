@@ -4,6 +4,10 @@
 
 #include "Null/NullRenderBackend.h"
 
+#if defined(WASP_WITH_THEFORGE)
+#    include "TheForge/TheForgeRenderBackend.h"
+#endif
+
 namespace wasp {
 
 Result CreateRenderBackend(WaspRenderBackend kind, std::unique_ptr<RenderBackend>& out) {

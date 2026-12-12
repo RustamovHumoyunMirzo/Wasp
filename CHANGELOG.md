@@ -5,6 +5,21 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- **TheForge render backend (Direct3D 12, Windows/MSVC)**, milestone M1: TheForge
+  v1.63 built as a CMake static library (`cmake/WaspTheForge.cmake`, ADR 0008),
+  FSL shaders compiled at build time (`Engine/Shaders/FSL`), instanced forward pass
+  per `Camera` (priority, `clearColor`, reverse-Z) over built-in primitives
+  (`builtin:cube|plane|sphere`). `windows-msvc` preset enables it.
+- C ABI (`WASP_API_VERSION` 1, additive, ADR 0007): `WaspSurfaceType`,
+  `WaspRenderSurfaceDesc`, `wasp_engine_set_render_surface`,
+  `wasp_engine_resize_render_surface`, `WaspRenderStats`,
+  `wasp_engine_render_stats`, `wasp_engine_renderer_name`.
+- `WASP_D3D12_AGILITY_SDK_EXPORTS()` in `wasp_platform.h` for hosts that opt into
+  the D3D12 Agility SDK.
+- `MeshObject.color` field (base color until materials exist).
+- `Samples/HelloWaspWindow` (Win32 C host) and the `HelloWaspWindowRenders` GPU
+  test (label `gpu`); `CApiRenderSurfaceAndStats` unit test.
+- `DynamicLibrary::ThisModuleDirectory()` (Windows + POSIX).
 - Licensed under GPL-3.0-or-later: `LICENSE`, SPDX headers on all source files,
   ADR 0006, `Docs/ThirdParty.md`, licensing rules for contributors and agents.
 - iOS as a game-runtime target (no editor on iOS): `wasp_platform.h` detection macros,
@@ -14,6 +29,9 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 - Rewrote `ConceptTBA.txt`: identity vs. behavior, capabilities, scopes, invariants,
   comparison with inheritance/ECS, and a glossary.
 - `ScriptHost::LoadPlugins` returns `NotSupported` where runtime loading is forbidden (iOS).
+- Tests run from the directory of their executable (fixes multi-config MSVC builds).
+- `RenderBackend` interface: `SetSurface`, `ResizeSurface`; `RenderStats` gains
+  `drawCalls` and `presented`.
 
 ## [0.1.0] - 2026-12-12
 ### Added

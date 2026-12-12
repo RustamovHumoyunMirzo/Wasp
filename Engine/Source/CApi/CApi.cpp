@@ -94,6 +94,32 @@ void wasp_log(WaspEngine*, WaspLogLevel level, const char* message) {
     LogMessage(static_cast<LogLevel>(level), "%s", message ? message : "");
 }
 
+WaspResult wasp_engine_set_render_surface(WaspEngine* engine, const WaspRenderSurfaceDesc* desc) {
+    WASP_CHECK_ARG(engine);
+    return Report(FromC(engine)->Renderer().SetSurface(desc));
+}
+
+WaspResult wasp_engine_resize_render_surface(WaspEngine* engine, uint32_t width, uint32_t height) {
+    WASP_CHECK_ARG(engine);
+    return Report(FromC(engine)->Renderer().ResizeSurface(width, height));
+}
+
+WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* outStats) {
+    WASP_CHECK_ARG(engine && outStats);
+    const RenderStats& s = FromC(const_cast<WaspEngine*>(engine))->Renderer().Stats();
+    outStats->frameIndex = s.frameIndex;
+    outStats->cameras = s.cameras;
+    outStats->visibleMeshes = s.visibleMeshes;
+    outStats->guiElements = s.guiElements;
+    outStats->drawCalls = s.drawCalls;
+    outStats->presented = s.presented ? 1 : 0;
+    return WASP_OK;
+}
+
+const char* wasp_engine_renderer_name(const WaspEngine* engine) {
+    return engine ? FromC(const_cast<WaspEngine*>(engine))->Renderer().Name() : "";
+}
+
 // ---- scenes & objects -----------------------------------------------------
 
 WaspResult wasp_scene_create(WaspEngine* engine, const char* name, WaspScene** outScene) {

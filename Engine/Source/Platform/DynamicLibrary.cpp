@@ -10,10 +10,37 @@
 
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 
 namespace wasp {
 
+namespace {
+// Any symbol inside this module, used to find the module's own path.
+void ModuleAnchor() {}
+
+std::string DirectoryOf(const std::filesystem::path& file) {
+    const std::u8string dir = file.parent_path().u8string();
+    std::string out(dir.begin(), dir.end());
+    if (!out.empty() && out.back() != '/' && out.back() != '\\') out += '/';
+    return out;
+}
+} // namespace
+
 #if defined(_WIN32)
+
+std::string DynamicLibrary::ThisModuleDirectory() {
+    HMODULE module = nullptr;
+    void (*anchor)() = &ModuleAnchor;
+    LPCWSTR address = nullptr;
+    std::memcpy(&address, &anchor, sizeof(address));
+    if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, address,
+                              &module))
+        return {};
+    wchar_t buffer[MAX_PATH * 4];
+    const DWORD length = ::GetModuleFileNameW(module, buffer, DWORD(std::size(buffer)));
+    if (length == 0 || length >= std::size(buffer)) return {};
+    return DirectoryOf(std::filesystem::path(std::wstring(buffer, length)));
+}
 
 bool DynamicLibrary::Open(const std::string& utf8Path) {
     Close();
@@ -54,6 +81,15 @@ void DynamicLibrary::Close() {
 }
 
 void* DynamicLibrary::Symbol(const char* name) const { return m_handle ? ::dlsym(m_handle, name) : nullptr; }
+
+std::string DynamicLibrary::ThisModuleDirectory() {
+    Dl_info info{};
+    void (*anchor)() = &ModuleAnchor;
+    void* address = nullptr;
+    std::memcpy(&address, &anchor, sizeof(address));
+    if (::dladdr(address, &info) == 0 || !info.dli_fname) return {};
+    return DirectoryOf(std::filesystem::path(reinterpret_cast<const char8_t*>(info.dli_fname)));
+}
 
 const char* DynamicLibrary::Extension() {
 #    if defined(__APPLE__)

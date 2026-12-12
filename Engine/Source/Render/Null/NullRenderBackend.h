@@ -15,6 +15,9 @@ public:
     void Shutdown() override {}
     void RenderFrame(std::span<Scene* const> scenes) override;
     const RenderStats& Stats() const override { return m_stats; }
+    // The Null backend accepts any surface and never presents to it.
+    Result SetSurface(const WaspRenderSurfaceDesc*) override { return Result::Ok(); }
+    Result ResizeSurface(u32, u32) override { return Result::Ok(); }
 
 private:
     Engine* m_engine = nullptr;

@@ -8,49 +8,117 @@ creation (`WaspEngineDesc.renderBackend`):
 
 | Backend | Status | Use |
 |---|---|---|
-| `Null` | done | tests, servers, tools; runs the same scene extraction as GPU backends |
-| `TheForge` | milestone M1 | D3D12 / Vulkan (Windows, Linux, Android), Metal (macOS, iOS) |
+| `Null` | done | tests, servers, tools; runs the same scene extraction as GPU backends, never presents |
+| `TheForge` | **Direct3D 12 on Windows: done (M1)**. Vulkan (Linux, Android) and Metal (macOS, iOS): next | games, editor viewports |
 
 The core never includes TheForge headers. Everything TheForge-specific lives in
 `Engine/Source/Render/TheForge/` and `cmake/WaspTheForge.cmake`.
 
-## TheForge
+## Surfaces: the host owns the window
 
-- Submodule `ThirdParty/TheForge`, pinned to **v1.63** (shallow clone). To update,
-  check out a new tag in the submodule, rebuild and test, then record the change in
-  the changelog.
-- Before the first build, run TheForge's `PRE_BUILD` script (`PRE_BUILD.bat` /
-  `PRE_BUILD.command`). It downloads art assets and tools. Wasp needs only the
-  tools.
-- TheForge ships per-platform projects instead of CMake. Its runtime is split into
-  **OS** (`Common_3/OS`, `Common_3/Utilities`) and **Renderer**
-  (`Common_3/Graphics`, `Common_3/Resources`). See
-  `Examples_3/Unit_Tests/PC_VS2019/Libraries/{OS,Renderer}/*.vcxproj` for the
-  per-platform source lists and defines.
-- Shaders are written in **FSL** (Forge Shading Language) and compiled by
-  `Common_3/Tools/ForgeShadingLanguage` (Python) to HLSL / GLSL / MSL at build
-  time.
-- Windows requires **MSVC**: TheForge does not support MinGW.
-- iOS uses TheForge's Metal backend and its iOS Xcode projects as the source-list
-  reference. Libraries are static there.
+The engine creates no windows ([ADR 0007](../Decisions/0007-host-owned-render-surfaces.md)).
+A host (game launcher, editor, mobile activity/view controller) passes the native
+surface through the C ABI:
 
-## M1 plan: TheForge backend
+```c
+WaspRenderSurfaceDesc s = {0};
+s.type = WASP_SURFACE_WIN32;   /* XLIB, WAYLAND, COCOA, ANDROID, UIKIT reserved */
+s.window = hwnd;
+s.width = 1280; s.height = 720; s.vsync = 1;
+wasp_engine_set_render_surface(engine, &s);   /* NULL detaches */
+wasp_engine_resize_render_surface(engine, w, h); /* on WM_SIZE etc.; 0x0 pauses */
+wasp_engine_tick(engine, dt);                 /* updates, then renders + presents */
+wasp_engine_render_stats(engine, &stats);     /* cameras, meshes, draw calls, presented */
+```
 
-1. `cmake/WaspTheForge.cmake`: build static `TheForgeOS` and `TheForgeRenderer`
-   libraries from the source lists in the `.vcxproj` files (per platform), with the
-   same defines. Remove the `FATAL_ERROR` placeholder.
-2. Add a CMake function to run the FSL compiler on `Engine/Shaders/*.fsl` →
-   generated shaders + headers in the build tree.
-3. `Engine/Source/Render/TheForge/TheForgeRenderBackend.cpp`: renderer/queue/
-   swapchain init (`initRenderer`, `initQueue`, `addSwapChain`), and a basic
-   forward pass that draws `MeshObject`s through each `Camera` (sorted by
-   `priority`, cleared with `clearColor`).
-4. Window/surface ownership: the host passes a native window/surface handle
-   (HWND, X11/Wayland, NSView/CAMetalLayer, ANativeWindow, UIView/CAMetalLayer)
-   through a new `WaspEngineDesc` field (ABI addition plus ADR). The editor or game
-   host owns the windows; the engine owns none. This is required on Android and
-   iOS, where the OS controls the surface lifecycle.
-5. Convert `wasp::Mat4` to TheForge vectormath at this boundary only.
+Without a surface the backend still runs scene extraction, so stats work headless.
+The `Null` backend accepts any surface and never presents.
+`Samples/HelloWaspWindow` is the reference host (pure C, Win32).
+
+## What the TheForge backend draws (M1)
+
+Files: `Engine/Source/Render/TheForge/TheForgeRenderBackend.cpp` (the backend),
+`TheForgeOSShim.cpp` (hooks TheForge's app framework would provide),
+`TheForgeVendorStubs.c` (see Licensing below). Shaders: `Engine/Shaders/FSL/`.
+
+Per frame, straight from the typed pools (TBA, no component lookups):
+
+1. Every active `Camera` in every scene, sorted by `priority` (higher renders
+   later, on top). The first pass clears color with its `clearColor`; every pass
+   clears depth. View = inverse of the camera's world matrix.
+2. Every active `MeshObject` with `visible`, grouped by primitive. `mesh` selects a
+   built-in primitive: `builtin:cube` (also the fallback for empty and, until the
+   M2 resource system, asset paths), `builtin:plane`, `builtin:sphere` (all unit
+   size). `color` is the base color until materials exist.
+3. One instanced draw per (camera, primitive). Per-instance data (clip transform,
+   world 3x3, color) goes into a persistently mapped vertex stream, 128 bytes per
+   instance, up to 16384 instances per frame; the pass needs no descriptor sets.
+4. Simple directional lighting in the vertex shader.
+
+Conventions at the boundary: `wasp::Mat4` is column-major, right-handed;
+`Camera::Projection()` returns a regular 0..1 depth projection and the backend
+flips it to **reverse-Z** (D32 float, clear 0, `GEQUAL`). Front faces are
+counter-clockwise; back faces are culled. The swapchain is sRGB, so colors in
+Wasp are linear.
+
+Frames in flight: 2 (TheForge `GpuCmdRing` + fences); the instance stream is
+double-buffered.
+
+## TheForge build integration
+
+- Submodule `ThirdParty/TheForge`, pinned to **v1.63** (shallow). Never edited.
+  TheForge's `PRE_BUILD` script is **not** needed: the shader compiler, its
+  embedded Python and DXC are part of the checkout.
+- `cmake/WaspTheForge.cmake` builds the static library `Wasp::TheForge` from an
+  explicit source list (utilities, OS layer without the app framework, D3D12
+  renderer, resource loader), following
+  `Examples_3/Unit_Tests/PC_VS2019/Libraries/{OS,Renderer}/*.vcxproj`. When
+  updating the TheForge tag, re-check those lists.
+- **Config without forking**: at configure time the module copies
+  `Common_3/Application/Config.h` to `<build>/TheForge/WaspForgeConfig.h`,
+  disables subsystems Wasp does not use (UI, fonts, Lua, profiler, zip FS, …),
+  relaxes the "VS 2019 only" compiler check, and passes it through TheForge's
+  `EXTERNAL_CONFIG_FILEPATH` hook.
+- Windows SDK 10.0.26100 defines three IIDs that TheForge also defines; the module
+  renames TheForge's copies (`WaspTF_IID_*`) inside its own library.
+- **Shaders**: `wasp_add_fsl_shaders(<target> LIST shaders.list)` runs TheForge's
+  FSL compiler (with TheForge's embedded Python 3.6) at build time and writes
+  `CompiledShaders/DIRECT3D12/*` next to the binaries. Add a shader by adding a
+  `#vert`/`#frag` entry to `Engine/Shaders/FSL/shaders.list` and the `.fsl` file to
+  the `DEPENDS` list in `Engine/CMakeLists.txt`.
+- **Runtime files** next to the binaries (copied by `wasp_copy_theforge_runtime`):
+  `CompiledShaders/`, `gpu.data` (TheForge's GPU database), `dxcompiler.dll`,
+  `amd_ags_x64.dll`, and `D3D12/` (the Agility SDK, used only if the host opts in;
+  see below). The backend finds them through the directory of the binary that
+  contains Wasp3D (`DynamicLibrary::ThisModuleDirectory()`).
+- **D3D12 Agility SDK**: D3D12 reads `D3D12SDKVersion`/`D3D12SDKPath` exports from
+  the *executable* only. A host opts in with `WASP_D3D12_AGILITY_SDK_EXPORTS()`
+  (`<wasp/wasp_platform.h>`); otherwise the OS's D3D12 runtime is used.
+- **Logging**: TheForge warnings and errors are forwarded to Wasp's log (so host
+  log callbacks see them). TheForge also prints its own log to stdout and the
+  debugger; v1.63 has no switch for that. Debug builds also print TheForge's
+  memory-leak report at shutdown and write `Wasp.memleaks`.
+- Windows requires **MSVC** (the `windows-msvc` preset turns the backend on).
+  TheForge does not support MinGW.
+
+### Licensing
+
+Wasp is GPLv3, so only GPL-compatible vendor code is linked
+([ADR 0008](../Decisions/0008-theforge-static-build-and-vendor-libraries.md)).
+TheForge's D3D12 renderer references NVIDIA NVAPI and Microsoft
+WinPixEventRuntime unconditionally; both are proprietary. Wasp does not link them:
+`TheForgeVendorStubs.c` provides "not available" implementations, the same path
+TheForge takes on machines without those runtimes. Effect: no NVIDIA driver
+version line in the log and no PIX capture markers. See `Docs/ThirdParty.md`.
+
+## Next (rest of M1)
+
+1. Vulkan on Linux (`WASP_SURFACE_XLIB` / `WAYLAND`) and Android (`ANDROID`):
+   same backend file, platform branches in `WaspTheForge.cmake`.
+2. Metal on macOS / iOS (`COCOA` / `UIKIT`), using TheForge's Xcode projects as the
+   source-list reference.
+3. Device-lost handling: `waspTakeForgeResetRequest()` already records TheForge's
+   reset requests; the backend should rebuild the renderer.
 
 ## Later
 

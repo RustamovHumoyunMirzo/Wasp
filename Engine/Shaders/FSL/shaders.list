@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// Engine shaders, compiled by TheForge's FSL compiler at build time
+// (wasp_add_fsl_shaders in cmake/WaspTheForge.cmake).
+#include "../../../ThirdParty/TheForge/Common_3/Graphics/FSL/defaults.h"
+
+#rootsig default.rootsig
+#end
+
+#rootsig compute.rootsig
+#end
+
+#vert wasp_mesh.vert
+#include "Mesh.vert.fsl"
+#end
+
+#frag wasp_mesh.frag
+#include "Mesh.frag.fsl"
+#end

@@ -47,7 +47,17 @@ target_compile_definitions(Wasp3D
             $<$<BOOL:${WASP_WITH_THEFORGE}>:WASP_WITH_THEFORGE=1>)
 target_link_libraries(Wasp3D PRIVATE Wasp::CompileOptions ${CMAKE_DL_LIBS})
 if(WASP_WITH_THEFORGE)
+    # The only engine sources that see TheForge (rule: no graphics API types
+    # outside Engine/Source/Render/<Backend>/).
+    target_sources(Wasp3D PRIVATE
+        Source/Render/TheForge/TheForgeRenderBackend.cpp
+        Source/Render/TheForge/TheForgeRenderBackend.h)
     target_link_libraries(Wasp3D PRIVATE Wasp::TheForge)
+    # Engine shaders and TheForge runtime files land next to Wasp3D.
+    wasp_add_fsl_shaders(Wasp3D LIST "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/shaders.list"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.vert.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.frag.fsl")
+    wasp_copy_theforge_runtime(Wasp3D)
 endif()
 
 set_target_properties(Wasp3D PROPERTIES

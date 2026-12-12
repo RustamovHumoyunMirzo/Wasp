@@ -14,6 +14,8 @@ interface** of Wasp3D.
 - Strings returned by the engine are views into engine memory, valid until the
   owner changes.
 - Main-thread only (for now).
+- The engine never owns windows: hosts attach a native surface with
+  `wasp_engine_set_render_surface` (see `Docs/Architecture/Rendering.md`).
 
 ## Stability rules
 
@@ -35,4 +37,7 @@ interface** of Wasp3D.
    (`WASP_CHECK_ARG`), convert with `FromC/ToC` (`Source/Internal/CHandles.h`), and
    return `Report(result)`. Never let C++ state leak out.
 3. Add a test in `Tests/TestCApi.cpp`.
+   Prefer a new struct plus new functions over growing an existing desc struct
+   (see [ADR 0007](../Decisions/0007-host-owned-render-surfaces.md): the render
+   surface was added that way, leaving `WaspEngineDesc` unchanged).
 4. Document it in `CHANGELOG.md`.

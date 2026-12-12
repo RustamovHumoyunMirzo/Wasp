@@ -46,6 +46,7 @@ void RegisterBuiltinTypes(TypeRegistry& types) {
         .Caps(Capability::Renderable | Capability::Physics)
         .Field<&MeshObjectData::mesh>("mesh").Tooltip("Mesh asset path")
         .Field<&MeshObjectData::material>("material").Tooltip("Material asset path")
+        .Field<&MeshObjectData::color>("color").Tooltip("Base color (used until materials exist)")
         .Field<&MeshObjectData::visible>("visible")
         .Field<&MeshObjectData::castShadows>("castShadows")
         .Field<&MeshObjectData::receiveShadows>("receiveShadows");
