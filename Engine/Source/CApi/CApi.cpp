@@ -113,6 +113,7 @@ WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* o
     outStats->guiElements = s.guiElements;
     outStats->drawCalls = s.drawCalls;
     outStats->presented = s.presented ? 1 : 0;
+    outStats->deviceResets = s.deviceResets;
     return WASP_OK;
 }
 

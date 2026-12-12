@@ -18,6 +18,7 @@ set(WASP3D_SOURCES
     Source/Objects/BuiltinTypes.cpp
     Source/Objects/BuiltinTypes.Methods.cpp
     Source/Platform/DynamicLibrary.cpp
+    Source/Platform/Environment.cpp
     Source/Reflection/TypeRegistry.cpp
     Source/Render/Null/NullRenderBackend.cpp
     Source/Render/RenderBackendFactory.cpp

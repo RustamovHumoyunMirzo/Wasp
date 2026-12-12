@@ -9,7 +9,7 @@ creation (`WaspEngineDesc.renderBackend`):
 | Backend | Status | Use |
 |---|---|---|
 | `Null` | done | tests, servers, tools; runs the same scene extraction as GPU backends, never presents |
-| `TheForge` | **Direct3D 12 on Windows: done (M1)**. Vulkan (Linux, Android) and Metal (macOS, iOS): next | games, editor viewports |
+| `TheForge` | **Windows: Direct3D 12 and Vulkan, done (M1)**. Linux/Android (Vulkan) and macOS/iOS (Metal): next | games, editor viewports |
 
 The core never includes TheForge headers. Everything TheForge-specific lives in
 `Engine/Source/Render/TheForge/` and `cmake/WaspTheForge.cmake`.
@@ -34,6 +34,33 @@ wasp_engine_render_stats(engine, &stats);     /* cameras, meshes, draw calls, pr
 Without a surface the backend still runs scene extraction, so stats work headless.
 The `Null` backend accepts any surface and never presents.
 `Samples/HelloWaspWindow` is the reference host (pure C, Win32).
+
+## Graphics API selection
+
+TheForge v1.63 compiles one API per binary, so the API is a build option
+([ADR 0009](../Decisions/0009-graphics-api-chosen-at-build-time.md)):
+`WASP_THEFORGE_API=D3D12` (default, preset `windows-msvc`) or `VULKAN` (preset
+`windows-msvc-vulkan`). The backend source is shared; API-specific lines sit in
+`#if defined(WASP_THEFORGE_API_VULKAN)` blocks. `wasp_engine_renderer_name`
+reports which one is running. FSL shaders are compiled for the selected API
+(`CompiledShaders/DIRECT3D12` or `CompiledShaders/VULKAN`).
+
+Vulkan needs no SDK: TheForge bundles the headers, volk (loads the system
+`vulkan-1.dll` at runtime) and `glslangValidator`. In debug builds TheForge
+enables `VK_LAYER_KHRONOS_validation`; the build copies the layer next to the
+binaries and the backend points `VK_LAYER_PATH` there (unless already set).
+
+## Device loss
+
+TheForge reports a lost/removed device through `requestReset()`
+(`TheForgeOSShim.cpp` records it). At the start of the next frame the backend
+tears down and recreates its device-level state (renderer, queue, shaders, mesh
+and instance buffers) and then the surface resources, keeping TheForge's
+process-wide memory/file-system/log state. `WaspRenderStats.deviceResets` counts
+recoveries. If recreation fails, frames are skipped and an error is logged.
+
+Debug builds can simulate it: `WASP_SIMULATE_DEVICE_LOST_AT_FRAME=N` forces
+recovery at frame N (used by the `HelloWaspWindowRecoversDevice` test).
 
 ## What the TheForge backend draws (M1)
 
@@ -71,7 +98,7 @@ double-buffered.
   embedded Python and DXC are part of the checkout.
 - `cmake/WaspTheForge.cmake` builds the static library `Wasp::TheForge` from an
   explicit source list (utilities, OS layer without the app framework, D3D12
-  renderer, resource loader), following
+  renderer for the selected API, resource loader), following
   `Examples_3/Unit_Tests/PC_VS2019/Libraries/{OS,Renderer}/*.vcxproj`. When
   updating the TheForge tag, re-check those lists.
 - **Config without forking**: at configure time the module copies
@@ -83,13 +110,15 @@ double-buffered.
   renames TheForge's copies (`WaspTF_IID_*`) inside its own library.
 - **Shaders**: `wasp_add_fsl_shaders(<target> LIST shaders.list)` runs TheForge's
   FSL compiler (with TheForge's embedded Python 3.6) at build time and writes
-  `CompiledShaders/DIRECT3D12/*` next to the binaries. Add a shader by adding a
+  `CompiledShaders/<API>/*` next to the binaries. Add a shader by adding a
   `#vert`/`#frag` entry to `Engine/Shaders/FSL/shaders.list` and the `.fsl` file to
   the `DEPENDS` list in `Engine/CMakeLists.txt`.
 - **Runtime files** next to the binaries (copied by `wasp_copy_theforge_runtime`):
-  `CompiledShaders/`, `gpu.data` (TheForge's GPU database), `dxcompiler.dll`,
-  `amd_ags_x64.dll`, and `D3D12/` (the Agility SDK, used only if the host opts in;
-  see below). The backend finds them through the directory of the binary that
+  `CompiledShaders/`, `gpu.data` (TheForge's GPU database), `gpu.cfg` (Wasp's GPU
+  selection rules, `Engine/Config/gpu.cfg`: prefers the GPU with the higher preset,
+  usually the discrete one), `amd_ags_x64.dll`; for D3D12 also `dxcompiler.dll` and
+  `D3D12/` (the Agility SDK, used only if the host opts in; see below); for Vulkan
+  `VkLayer_khronos_validation.dll/.json`. The backend finds them through the directory of the binary that
   contains Wasp3D (`DynamicLibrary::ThisModuleDirectory()`).
 - **D3D12 Agility SDK**: D3D12 reads `D3D12SDKVersion`/`D3D12SDKPath` exports from
   the *executable* only. A host opts in with `WASP_D3D12_AGILITY_SDK_EXPORTS()`
@@ -97,7 +126,9 @@ double-buffered.
 - **Logging**: TheForge warnings and errors are forwarded to Wasp's log (so host
   log callbacks see them). TheForge also prints its own log to stdout and the
   debugger; v1.63 has no switch for that. Debug builds also print TheForge's
-  memory-leak report at shutdown and write `Wasp.memleaks`.
+  memory-leak report at shutdown and write `Wasp.memleaks`. One warning appears
+  on every start: TheForge reminds that shader hot-reload (`ReloadServer`) is
+  disabled; Wasp disables it on purpose.
 - Windows requires **MSVC** (the `windows-msvc` preset turns the backend on).
   TheForge does not support MinGW.
 
@@ -113,12 +144,13 @@ version line in the log and no PIX capture markers. See `Docs/ThirdParty.md`.
 
 ## Next (rest of M1)
 
-1. Vulkan on Linux (`WASP_SURFACE_XLIB` / `WAYLAND`) and Android (`ANDROID`):
-   same backend file, platform branches in `WaspTheForge.cmake`.
-2. Metal on macOS / iOS (`COCOA` / `UIKIT`), using TheForge's Xcode projects as the
+1. Linux (Vulkan; `WASP_SURFACE_XLIB` / `WAYLAND`): add TheForge's Linux OS sources
+   (`OS/Linux`, `UnixFileSystem.c`, …) and `lin_gpu.data` to `WaspTheForge.cmake`,
+   and a surface branch in the backend. Needs a Linux machine or CI to verify.
+2. Android (Vulkan; `WASP_SURFACE_ANDROID`): same, plus TheForge's Android OS layer
+   and the NDK preset.
+3. Metal on macOS / iOS (`COCOA` / `UIKIT`), using TheForge's Xcode projects as the
    source-list reference.
-3. Device-lost handling: `waspTakeForgeResetRequest()` already records TheForge's
-   reset requests; the backend should rebuild the renderer.
 
 ## Later
 

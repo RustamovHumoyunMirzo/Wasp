@@ -16,7 +16,8 @@ git submodule update --init --depth 1   # TheForge
 | Preset | Generator | Notes |
 |---|---|---|
 | `ninja-debug` / `ninja-release` | Ninja | any host compiler on PATH |
-| `windows-msvc` | Visual Studio 18 2026, x64 | MSVC; turns on the TheForge (Direct3D 12) backend. Build presets `windows-msvc-debug` / `-release` |
+| `windows-msvc` | Visual Studio 18 2026, x64 | MSVC; turns on the TheForge backend with Direct3D 12. Build presets `windows-msvc-debug` / `-release` |
+| `windows-msvc-vulkan` | Visual Studio 18 2026, x64 | same with Vulkan (`WASP_THEFORGE_API=VULKAN`). Build presets `windows-msvc-vulkan-debug` / `-release` |
 | `macos-xcode` | Xcode | |
 | `ios-xcode` | Xcode, iOS arm64 | runtime only, static libraries, no tests/samples |
 | `android-arm64` | Ninja + NDK toolchain | needs `ANDROID_NDK_HOME`. Produces the runtime `.so` files; package them with Gradle |
@@ -49,6 +50,7 @@ Build/windows-msvc/bin/Debug/HelloWaspWindow   # renders until closed; --frames 
 | `WASP_WITH_THEFORGE` | OFF (ON in `windows-msvc`) | build the TheForge render backend. Windows + MSVC (Direct3D 12) only for now; configuration stops with an explanation elsewhere |
 | `WASP_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` on Wasp targets (not third-party) |
 | `WASP_ENABLE_ASSERTS` | OFF | keep `WASP_ASSERT` in release builds |
+| `WASP_THEFORGE_API` | `D3D12` | graphics API compiled into the TheForge backend: `D3D12` or `VULKAN` (Windows). One per build |
 | `WASP_THEFORGE_DIR` | `ThirdParty/TheForge` | TheForge checkout |
 
 ## Windows notes
@@ -84,4 +86,5 @@ WASP_TEST(MyFeatureWorks) {
 
 Tests run from their executable's folder so that they can load plugins. Add a new
 test file to `Tests/CMakeLists.txt`. Tests that need a GPU and a desktop session
-carry the `gpu` label (`HelloWaspWindowRenders`); exclude them with `ctest -LE gpu`.
+carry the `gpu` label (`HelloWaspWindowRenders`, and in Debug
+`HelloWaspWindowRecoversDevice`); exclude them with `ctest -LE gpu`.

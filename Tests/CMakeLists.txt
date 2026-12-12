@@ -27,3 +27,15 @@ if(WASP_WITH_THEFORGE AND WASP_BUILD_SAMPLES AND WIN32)
              WORKING_DIRECTORY "$<TARGET_FILE_DIR:HelloWaspWindow>")
     set_tests_properties(HelloWaspWindowRenders PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+if(WASP_WITH_THEFORGE AND WASP_BUILD_SAMPLES AND WIN32)
+    # Device-lost recovery: debug builds honour WASP_SIMULATE_DEVICE_LOST_AT_FRAME,
+    # so the renderer is torn down and recreated mid-run; every frame must still present.
+    add_test(NAME HelloWaspWindowRecoversDevice
+             COMMAND HelloWaspWindow --frames 60
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:HelloWaspWindow>"
+             CONFIGURATIONS Debug)
+    set_tests_properties(HelloWaspWindowRecoversDevice PROPERTIES
+        LABELS gpu TIMEOUT 120
+        ENVIRONMENT "WASP_SIMULATE_DEVICE_LOST_AT_FRAME=20"
+        PASS_REGULAR_EXPRESSION "presented: 60,.*device resets: 1")
+endif()

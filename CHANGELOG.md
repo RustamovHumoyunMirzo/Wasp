@@ -20,6 +20,14 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 - `Samples/HelloWaspWindow` (Win32 C host) and the `HelloWaspWindowRenders` GPU
   test (label `gpu`); `CApiRenderSurfaceAndStats` unit test.
 - `DynamicLibrary::ThisModuleDirectory()` (Windows + POSIX).
+- Vulkan for the TheForge backend on Windows: `WASP_THEFORGE_API` option
+  (`D3D12`/`VULKAN`, ADR 0009), `windows-msvc-vulkan` presets, Khronos validation
+  layer copied and found via `VK_LAYER_PATH`.
+- Device-lost recovery in the TheForge backend; `WaspRenderStats.deviceResets`
+  (appended before any release); debug hook `WASP_SIMULATE_DEVICE_LOST_AT_FRAME`;
+  `HelloWaspWindowRecoversDevice` GPU test.
+- `Engine/Config/gpu.cfg`: Wasp's GPU selection rules (prefer the higher preset GPU).
+- `Platform/Environment` helpers (`SetEnvironmentIfUnset`, `GetEnvironment`).
 - Licensed under GPL-3.0-or-later: `LICENSE`, SPDX headers on all source files,
   ADR 0006, `Docs/ThirdParty.md`, licensing rules for contributors and agents.
 - iOS as a game-runtime target (no editor on iOS): `wasp_platform.h` detection macros,

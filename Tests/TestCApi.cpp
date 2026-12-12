@@ -155,5 +155,6 @@ WASP_TEST(CApiRenderSurfaceAndStats) {
     WASP_CHECK(stats.visibleMeshes == 1);
     WASP_CHECK(stats.drawCalls == 0);
     WASP_CHECK(stats.presented == 0);
+    WASP_CHECK(stats.deviceResets == 0);
     WASP_CHECK(wasp_engine_render_stats(f.engine, nullptr) == WASP_ERROR_INVALID_ARGUMENT);
 }

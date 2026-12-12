@@ -180,8 +180,8 @@ int main(int argc, char** argv) {
     }
 
     wasp_engine_render_stats(g_engine, &stats);
-    printf("frames: %ld, presented: %ld, last frame: %u camera(s), %u mesh(es), %u draw call(s)\n", frame, presented,
-           stats.cameras, stats.visibleMeshes, stats.drawCalls);
+    printf("frames: %ld, presented: %ld, last frame: %u camera(s), %u mesh(es), %u draw call(s), device resets: %u\n",
+           frame, presented, stats.cameras, stats.visibleMeshes, stats.drawCalls, stats.deviceResets);
     wasp_engine_destroy(g_engine);
     if (IsWindow(hwnd)) DestroyWindow(hwnd);
     return (frame > 0 && presented == frame) ? 0 : 2;

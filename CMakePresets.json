@@ -49,6 +49,14 @@
       }
     },
     {
+      "name": "windows-msvc-vulkan",
+      "displayName": "Visual Studio (MSVC, x64, TheForge / Vulkan)",
+      "inherits": "windows-msvc",
+      "cacheVariables": {
+        "WASP_THEFORGE_API": "VULKAN"
+      }
+    },
+    {
       "name": "macos-xcode",
       "displayName": "Xcode",
       "inherits": "base",
@@ -109,6 +117,16 @@
       "name": "windows-msvc-release",
       "configurePreset": "windows-msvc",
       "configuration": "Release"
+    },
+    {
+      "name": "windows-msvc-vulkan-debug",
+      "configurePreset": "windows-msvc-vulkan",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-msvc-vulkan-release",
+      "configurePreset": "windows-msvc-vulkan",
+      "configuration": "Release"
     }
   ],
   "testPresets": [
@@ -122,6 +140,14 @@
     {
       "name": "windows-msvc-debug",
       "configurePreset": "windows-msvc",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-msvc-vulkan-debug",
+      "configurePreset": "windows-msvc-vulkan",
       "configuration": "Debug",
       "output": {
         "outputOnFailure": true

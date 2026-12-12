@@ -19,8 +19,10 @@
 - [x] Host-provided render surface: `wasp_engine_set_render_surface` / `resize` / `render_stats` (ADR 0007)
 - [x] `HelloWaspWindow` C host + GPU smoke test (`ctest -L gpu`)
 - [x] Proprietary vendor libraries (NVAPI, PIX) replaced by stubs; license check documented
-- [ ] Device-lost recovery (rebuild renderer on `requestReset`)
-- [ ] Linux (Vulkan), Android (Vulkan), macOS and iOS (Metal) backends and runtime builds
+- [x] Vulkan backend on Windows (`WASP_THEFORGE_API=VULKAN`, ADR 0009), validated with the Khronos layer
+- [x] Device-lost recovery (renderer recreated in place; debug simulation hook + GPU test)
+- [ ] Linux (Vulkan) and Android (Vulkan) runtime builds: OS source lists, surfaces
+- [ ] macOS and iOS (Metal) backends and runtime builds
 
 ## M2: Assets and serialization
 - [ ] Reflection-driven scene serialization (text format for diffs + binary for runtime)

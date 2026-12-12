@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 //
-// TheForge render backend (Direct3D 12 today; Vulkan and Metal follow).
+// TheForge render backend: Direct3D 12 or Vulkan (chosen at build time with
+// WASP_THEFORGE_API; TheForge v1.63 compiles one API per binary). Metal follows.
 //
 // This file and cmake/WaspTheForge.cmake are the only places in Wasp that know
 // about TheForge. Each frame it walks the typed pools directly (TBA: a Camera's
@@ -16,8 +17,10 @@
 // Depth is reverse-Z (clear 0, GEQUAL); Camera::Projection() returns a regular
 // 0..1 projection and the flip happens here, at the API boundary.
 #include "TheForgeRenderBackend.h"
+#include "TheForgeOSShim.h"
 
 #include "../../Platform/DynamicLibrary.h"
+#include "../../Platform/Environment.h"
 
 #include <Wasp3D/Core/Log.h>
 #include <Wasp3D/Objects/BuiltinTypes.h>
@@ -27,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <numbers>
 #include <string>
@@ -51,6 +55,12 @@ namespace wasp {
 namespace {
 
 constexpr u32 kFramesInFlight = 2;
+
+#if defined(WASP_THEFORGE_API_VULKAN)
+constexpr const char* kBackendName = "TheForge (Vulkan)";
+#else
+constexpr const char* kBackendName = "TheForge (Direct3D 12)";
+#endif
 constexpr u32 kMaxInstancesPerFrame = 16384;
 
 struct Vertex {
@@ -194,6 +204,11 @@ bool AcquireForge(const char* appName) {
 
     // Everything TheForge loads lives next to the Wasp3D binary (see WaspTheForge.cmake).
     const std::string dir = DynamicLibrary::ThisModuleDirectory();
+#if defined(WASP_THEFORGE_API_VULKAN)
+    // TheForge enables the Khronos validation layer in debug builds; the build
+    // copies it next to the binaries. (TheForge's app framework does the same.)
+    SetEnvironmentIfUnset("VK_LAYER_PATH", dir);
+#endif
     // Every directory TheForge may open (gpu.data is read from RD_OTHER_FILES)
     // must have a path; asset directories get real roots with the M2 resource system.
     const std::string shaders = dir + "CompiledShaders/";
@@ -224,21 +239,89 @@ class TheForgeRenderBackend final : public RenderBackend {
 public:
     ~TheForgeRenderBackend() override { Shutdown(); }
 
-    const char* Name() const override { return "TheForge (Direct3D 12)"; }
+    const char* Name() const override { return kBackendName; }
     const RenderStats& Stats() const override { return m_stats; }
 
     Result Initialize(Engine& engine) override {
         m_engine = &engine;
         if (!AcquireForge("Wasp")) return {ErrorCode::Internal, "TheForge memory/file system initialization failed"};
         m_forgeAcquired = true;
+#if defined(WASP_DEBUG)
+        // Debug-only test hook: WASP_SIMULATE_DEVICE_LOST_AT_FRAME=N makes frame N
+        // go through device-lost recovery, which a real GPU rarely lets you test.
+        const std::string simulate = GetEnvironment("WASP_SIMULATE_DEVICE_LOST_AT_FRAME");
+        if (!simulate.empty()) m_simulateDeviceLostAt = std::strtoull(simulate.c_str(), nullptr, 10);
+#endif
+        return InitDevice();
+    }
 
+    void Shutdown() override {
+        ShutdownDevice();
+        if (m_forgeAcquired) ReleaseForge();
+        m_forgeAcquired = false;
+    }
+
+    Result SetSurface(const WaspRenderSurfaceDesc* desc) override {
+        if (!m_renderer) return {ErrorCode::Internal, "render backend is not initialized (or its device could not be recreated)"};
+        waitQueueIdle(m_queue);
+        RemoveSurfaceResources();
+        m_hasSurface = false;
+        if (!desc || desc->type == WASP_SURFACE_NONE) return Result::Ok();
+        if (desc->type != WASP_SURFACE_WIN32 || !desc->window)
+            return {ErrorCode::NotSupported, "the TheForge backend on Windows needs a WASP_SURFACE_WIN32 surface with a window"};
+
+        m_window = {};
+        m_window.type = WINDOW_HANDLE_TYPE_WIN32;
+        m_window.window = static_cast<HWND>(desc->window);
+        m_vsync = desc->vsync != 0;
+        m_hasSurface = true;
+        return ResizeSurface(desc->width, desc->height);
+    }
+
+    Result ResizeSurface(u32 width, u32 height) override {
+        if (!m_hasSurface) return {ErrorCode::InvalidArgument, "no render surface attached"};
+        if (width == m_width && height == m_height && m_swapChain) return Result::Ok();
+        m_width = width;
+        m_height = height;
+        if (!m_renderer) return Result::Ok(); // device gone; size is kept for recovery
+        waitQueueIdle(m_queue);
+        RemoveSurfaceResources();
+        if (width == 0 || height == 0) return Result::Ok(); // minimized: present nothing
+        return AddSurfaceResources();
+    }
+
+    void RenderFrame(std::span<Scene* const> scenes) override {
+        RenderStats stats;
+        stats.frameIndex = m_stats.frameIndex + 1;
+        CollectFrame(scenes, stats);
+
+        unsigned reset = waspTakeForgeResetRequest();
+#if defined(WASP_DEBUG)
+        if (m_simulateDeviceLostAt != 0 && stats.frameIndex == m_simulateDeviceLostAt) reset |= RESET_TYPE_DEVICE_LOST;
+#endif
+        if (reset & (RESET_TYPE_DEVICE_LOST | RESET_TYPE_GRAPHIC_CARD_SWITCH | RESET_TYPE_GPU_MODE_SWITCH)) {
+            if (Result r = RecoverDevice(); !r.IsOk()) WASP_LOG_ERROR("TheForge: renderer recovery failed: %s", r.Message());
+            ++m_stats.deviceResets;
+        }
+        stats.deviceResets = m_stats.deviceResets;
+
+        if (m_renderer && m_swapChain) Draw(stats);
+        m_stats = stats;
+    }
+
+private:
+    // ---- device lifetime: renderer, queue, engine resources -----------------
+    // Separate from the process-wide TheForge state (AcquireForge) so a lost
+    // device can be rebuilt in place (RecoverDevice).
+
+    Result InitDevice() {
         RendererDesc settings;
         std::memset(&settings, 0, sizeof(settings));
         initGPUConfiguration(settings.pExtendedSettings);
         initRenderer("Wasp", &settings, &m_renderer);
         if (!m_renderer) {
             exitGPUConfiguration();
-            return {ErrorCode::NotSupported, "no Direct3D 12 capable GPU/driver found"};
+            return {ErrorCode::NotSupported, "TheForge: no GPU/driver supports this graphics API"};
         }
         m_gpuConfigured = true;
         setupGPUConfigurationPlatformParameters(m_renderer, settings.pExtendedSettings);
@@ -291,11 +374,10 @@ public:
         return Result::Ok();
     }
 
-    void Shutdown() override {
+    void ShutdownDevice() {
         if (!m_renderer) {
             if (m_gpuConfigured) exitGPUConfiguration();
-            if (m_forgeAcquired) ReleaseForge();
-            m_gpuConfigured = m_forgeAcquired = false;
+            m_gpuConfigured = false;
             return;
         }
         waitQueueIdle(m_queue);
@@ -314,48 +396,27 @@ public:
         exitQueue(m_renderer, m_queue);
         exitRenderer(m_renderer);
         exitGPUConfiguration();
-        ReleaseForge();
         m_renderer = nullptr;
-        m_gpuConfigured = m_forgeAcquired = false;
+        m_gpuConfigured = false;
+        m_queue = nullptr;
+        m_imageAcquired = nullptr;
+        m_cmdRing = {};
+        m_meshShader = nullptr;
+        m_meshes = {};
+        m_instanceBuffers = {};
+        m_frameIndex = 0;
     }
 
-    Result SetSurface(const WaspRenderSurfaceDesc* desc) override {
-        if (!m_renderer) return {ErrorCode::Internal, "render backend is not initialized"};
-        waitQueueIdle(m_queue);
-        RemoveSurfaceResources();
-        m_hasSurface = false;
-        if (!desc || desc->type == WASP_SURFACE_NONE) return Result::Ok();
-        if (desc->type != WASP_SURFACE_WIN32 || !desc->window)
-            return {ErrorCode::NotSupported, "the Direct3D 12 backend needs a WASP_SURFACE_WIN32 surface with a window"};
-
-        m_window = {};
-        m_window.type = WINDOW_HANDLE_TYPE_WIN32;
-        m_window.window = static_cast<HWND>(desc->window);
-        m_vsync = desc->vsync != 0;
-        m_hasSurface = true;
-        return ResizeSurface(desc->width, desc->height);
+    // Tears the device down and creates it again, then the surface resources.
+    // TheForge's own app framework does the same (Exit + Init) on device loss.
+    Result RecoverDevice() {
+        WASP_LOG_WARNING("TheForge: GPU device lost or reset requested; recreating the renderer");
+        ShutdownDevice();
+        if (Result r = InitDevice(); !r.IsOk()) return r;
+        if (m_hasSurface && m_width > 0 && m_height > 0) return AddSurfaceResources();
+        return Result::Ok();
     }
 
-    Result ResizeSurface(u32 width, u32 height) override {
-        if (!m_hasSurface) return {ErrorCode::InvalidArgument, "no render surface attached"};
-        if (width == m_width && height == m_height && m_swapChain) return Result::Ok();
-        waitQueueIdle(m_queue);
-        RemoveSurfaceResources();
-        m_width = width;
-        m_height = height;
-        if (width == 0 || height == 0) return Result::Ok(); // minimized: present nothing
-        return AddSurfaceResources();
-    }
-
-    void RenderFrame(std::span<Scene* const> scenes) override {
-        RenderStats stats;
-        stats.frameIndex = m_stats.frameIndex + 1;
-        CollectFrame(scenes, stats);
-        if (m_swapChain) Draw(stats);
-        m_stats = stats;
-    }
-
-private:
     struct GpuMesh {
         Buffer* vertexBuffer = nullptr;
         Buffer* indexBuffer = nullptr;
@@ -638,6 +699,7 @@ private:
 
     Engine* m_engine = nullptr;
     bool m_forgeAcquired = false;
+    u64 m_simulateDeviceLostAt = 0; // debug builds only, see Initialize
     bool m_gpuConfigured = false;
     Renderer* m_renderer = nullptr;
     Queue* m_queue = nullptr;

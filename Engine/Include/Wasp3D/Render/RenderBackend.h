@@ -25,6 +25,7 @@ struct RenderStats {
     u32 guiElements = 0;
     u32 drawCalls = 0;      // GPU backends only
     bool presented = false; // a frame reached the surface
+    u32 deviceResets = 0;   // times the GPU device was lost and recreated (cumulative)
 };
 
 class RenderBackend {

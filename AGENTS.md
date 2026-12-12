@@ -19,8 +19,9 @@ Engineering view of it: [`Docs/Architecture/ObjectModel.md`](Docs/Architecture/O
 - **Any object may parent any other.** Only cycles are rejected.
 
 Runtime = `Wasp3D` shared library (`Wasp3D.dll` / `.so` / `.dylib`). Rendering
-uses **TheForge** (`ThirdParty/TheForge`, git submodule pinned to v1.63): the
-Direct3D 12 backend works on Windows/MSVC; Vulkan and Metal are next (M1).
+uses **TheForge** (`ThirdParty/TheForge`, git submodule pinned to v1.63): on
+Windows/MSVC the backend runs on Direct3D 12 or Vulkan (one per build,
+`WASP_THEFORGE_API`); Linux/Android (Vulkan) and Apple (Metal) are next (M1).
 The host owns windows and passes a surface to the engine (ADR 0007).
 **Platforms** ([details](Docs/Architecture/Platforms.md)):
 
@@ -61,7 +62,8 @@ Rendering changes also need the MSVC build (TheForge does not build with MinGW):
 ```sh
 cmake --preset windows-msvc                  # WASP_WITH_THEFORGE=ON
 cmake --build --preset windows-msvc-debug
-ctest --preset windows-msvc-debug            # includes the `gpu`-labelled HelloWaspWindow test
+ctest --preset windows-msvc-debug            # includes the `gpu`-labelled HelloWaspWindow tests
+cmake --preset windows-msvc-vulkan           # same three steps for Vulkan
 ```
 
 Warnings are errors (`WASP_WARNINGS_AS_ERRORS=ON`). Fix them, do not silence them

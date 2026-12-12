@@ -203,6 +203,7 @@ typedef struct WaspRenderStats {
     uint32_t guiElements;
     uint32_t drawCalls;     /* GPU backends only                      */
     int32_t presented;      /* non-zero if the frame reached a surface */
+    uint32_t deviceResets;  /* times the GPU device was lost and recreated (cumulative) */
 } WaspRenderStats;
 
 WASP_C_API WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* outStats);

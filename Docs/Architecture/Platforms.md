@@ -73,5 +73,5 @@ unless every copyright holder grants an additional permission. See
 | Target | Built in this repo so far |
 |---|---|
 | Windows (MinGW, shared + static) | ✅ builds, tests pass |
-| Windows (MSVC 14.50, Debug + Release) | ✅ builds with the TheForge D3D12 backend, tests pass, `HelloWaspWindow` renders and presents (D3D12 debug layer: no errors) |
+| Windows (MSVC 14.50, Debug + Release) | ✅ builds with the TheForge backend on D3D12 and on Vulkan; tests pass; `HelloWaspWindow` renders, presents and survives a simulated device loss (D3D12 debug layer and Vulkan validation layer: no errors) |
 | Linux, macOS, Android, iOS | ⏳ presets exist; not built yet (needs CI or hosts) |

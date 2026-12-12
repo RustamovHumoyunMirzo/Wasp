@@ -10,7 +10,7 @@ Add a row whenever a dependency is added, updated or removed.
 TheForge bundles its own third-party code under `ThirdParty/TheForge/Common_3/*/ThirdParty`.
 Before linking any of it into Wasp, check its license here.
 
-## TheForge's bundled components, as Wasp uses them (Windows / D3D12)
+## TheForge's bundled components, as Wasp uses them (Windows: D3D12 and Vulkan)
 
 | Component | License | How Wasp uses it |
 |---|---|---|
@@ -22,6 +22,11 @@ Before linking any of it into Wasp, check its license here.
 | NVIDIA NVAPI (`nvapi64.lib`) | NVIDIA proprietary | **not linked**: replaced by `Engine/Source/Render/TheForge/TheForgeVendorStubs.c` |
 | Microsoft WinPixEventRuntime | Microsoft proprietary | **not linked**: replaced by the same stubs (no PIX markers) |
 | `dxil.dll` (DXC signing) | Microsoft proprietary | not shipped; only TheForge's build-time shader compiler uses it, from the submodule |
+| volk (Vulkan loader shim) | MIT | compiled into `Wasp3D` (Vulkan builds) |
+| Vulkan Memory Allocator | MIT | compiled into `Wasp3D` (Vulkan builds) |
+| Vulkan headers | Apache-2.0 (or MIT) | compile time |
+| Khronos validation layer (`VkLayer_khronos_validation.dll/.json`) | Apache-2.0 | copied next to the binaries in Vulkan builds; loaded in debug builds |
+| glslangValidator | BSD-3-Clause / Apache-2.0 family | build time only (Vulkan shaders) |
 | Python 3.6 embeddable (`Tools/python-3.6.0-embed-amd64`), FSL compiler | PSF / Apache-2.0 | build time only |
 
 Build-time only (not distributed): CMake, Ninja, the C/C++ toolchain. MinGW
