@@ -8,7 +8,20 @@ wasp_add_test(WaspTests SOURCES
     TestScene.cpp
     TestBehaviors.cpp
     TestCApi.cpp
-    TestScripting.cpp)
+    TestScripting.cpp
+    TestSerialization.cpp
+    TestGameModules.cpp
+    TestResources.cpp)
+
+# Native game module used by TestGameModules.cpp: loaded from the bin folder in
+# shared builds, linked in static builds.
+wasp_add_game_module(WaspGameTest SOURCES GameModule/TestGameModule.cpp)
+if(WASP_BUILD_SHARED)
+    add_dependencies(WaspTests WaspGameTest)
+    target_compile_definitions(WaspTests PRIVATE WASP_TEST_MODULE_EXTENSION="${CMAKE_SHARED_LIBRARY_SUFFIX}")
+else()
+    target_link_libraries(WaspTests PRIVATE WaspGameTest)
+endif()
 
 # The scripting test loads the Example plugin from the bin folder (shared builds)
 # or links it and registers it directly (static builds, as on iOS).

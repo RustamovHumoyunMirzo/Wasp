@@ -7,6 +7,7 @@
 #include <wasp/wasp_platform.h>
 
 #include <cstring>
+#include <string>
 
 namespace {
 
@@ -112,6 +113,44 @@ WASP_TEST(CApiBehaviorRegistration) {
     WASP_CHECK(wasp_object_remove_behavior(f.scene, audio, 0) == WASP_OK);
     wasp_engine_tick(f.engine, 0.016f);
     WASP_CHECK(g_cUpdates == 1);
+}
+
+WASP_TEST(CApiSceneText) {
+    CApiFixture f;
+    WASP_REQUIRE(f.scene);
+    WaspObjectId cam = WASP_NULL_OBJECT;
+    WASP_REQUIRE(wasp_object_create(f.scene, "Camera", "Cam", WASP_NULL_OBJECT, &cam) == WASP_OK);
+
+    size_t length = 0;
+    WASP_REQUIRE(wasp_scene_save_text(f.scene, nullptr, 0, &length) == WASP_OK);
+    WASP_REQUIRE(length > 0);
+    std::string text(length + 1, '\0');
+    char tiny[4];
+    WASP_CHECK(wasp_scene_save_text(f.scene, tiny, sizeof(tiny), &length) == WASP_ERROR_INVALID_ARGUMENT);
+    WASP_REQUIRE(wasp_scene_save_text(f.scene, text.data(), text.size(), &length) == WASP_OK);
+    text.resize(length);
+    WASP_CHECK(text.find("object Camera") != std::string::npos);
+
+    const uint32_t before = wasp_scene_object_count(f.scene);
+    WASP_CHECK(wasp_scene_load_text(f.scene, text.data(), text.size(), cam) == WASP_OK); // a copy under the camera
+    WASP_CHECK(wasp_scene_object_count(f.scene) == before + 1);
+    WASP_CHECK(wasp_object_first_child(f.scene, cam) != WASP_NULL_OBJECT);
+
+    const char* broken = "wasp-scene 1\nobject Nope\nend\n";
+    WASP_CHECK(wasp_scene_load_text(f.scene, broken, std::strlen(broken), WASP_NULL_OBJECT) == WASP_ERROR_NOT_FOUND);
+    WASP_CHECK(std::strstr(wasp_last_error(), "line 2") != nullptr);
+    WASP_CHECK(wasp_scene_load_file(f.scene, "no/such/file.wscene", WASP_NULL_OBJECT) == WASP_ERROR_NOT_FOUND);
+
+    size_t size = 0;
+    WASP_REQUIRE(wasp_scene_save_binary(f.scene, nullptr, 0, &size) == WASP_OK && size > 4);
+    std::string binary(size, '\0');
+    WASP_CHECK(wasp_scene_save_binary(f.scene, binary.data(), 2, &size) == WASP_ERROR_INVALID_ARGUMENT);
+    WASP_REQUIRE(wasp_scene_save_binary(f.scene, binary.data(), binary.size(), &size) == WASP_OK);
+    WASP_CHECK(binary.compare(0, 4, "WSCB") == 0);
+    const uint32_t count = wasp_scene_object_count(f.scene);
+    WASP_CHECK(wasp_scene_load_binary(f.scene, binary.data(), binary.size(), WASP_NULL_OBJECT) == WASP_OK);
+    WASP_CHECK(wasp_scene_object_count(f.scene) == count * 2);
+    WASP_CHECK(wasp_scene_load_binary(f.scene, binary.data(), 3, WASP_NULL_OBJECT) == WASP_ERROR_INVALID_ARGUMENT);
 }
 
 WASP_TEST(CApiAndroidActivity) {

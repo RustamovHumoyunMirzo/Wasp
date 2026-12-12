@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     WaspRenderSurfaceDesc surface;
     WaspRenderStats stats;
     WaspScene* scene = NULL;
-    WaspObjectId camera = WASP_NULL_OBJECT, ground, cubeA, cubeB, orbit, moon;
+    WaspObjectId camera = WASP_NULL_OBJECT, ground, cubeA, cubeB, orbit, moon, pyramid;
     WNDCLASSA wc;
     HWND hwnd;
     RECT rect = {0, 0, 1280, 720};
@@ -154,6 +154,15 @@ int main(int argc, char** argv) {
     moon = AddMesh(scene, "Moon", "builtin:sphere", orbit, 0.9f, 0.f, 0.f, 0.9f, 0.9f, 0.95f);
     SetVec(scene, moon, "scale", WASP_VALUE_VEC3, 0.25f, 0.25f, 0.25f, 0.f);
 
+    /* An asset mesh: Content/Meshes/pyramid.obj, copied next to the executable. */
+    if (wasp_resources_set_content_directory(g_engine, "Content") != WASP_OK ||
+        wasp_resources_mesh_info(g_engine, "Meshes/pyramid.obj", NULL, NULL) != WASP_OK) {
+        fprintf(stderr, "pyramid.obj not loaded: %s\n", wasp_last_error());
+        wasp_engine_destroy(g_engine);
+        return 1;
+    }
+    pyramid = AddMesh(scene, "Pyramid", "Meshes/pyramid.obj", WASP_NULL_OBJECT, 0.f, -0.5f, 1.8f, 0.85f, 0.3f, 0.3f);
+
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&last);
     while (g_running && (maxFrames == 0 || frame < maxFrames)) {
@@ -173,6 +182,7 @@ int main(int argc, char** argv) {
         SetYaw(scene, cubeA, time);
         SetYaw(scene, cubeB, -time * 0.7f);
         SetYaw(scene, orbit, time * 0.5f);
+        SetYaw(scene, pyramid, time * 0.3f);
 
         wasp_engine_tick(g_engine, dt);
         if (wasp_engine_render_stats(g_engine, &stats) == WASP_OK && stats.presented) ++presented;

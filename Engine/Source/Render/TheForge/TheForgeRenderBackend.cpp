@@ -28,6 +28,7 @@
 #include <wasp/wasp_platform.h>
 
 #include <Wasp3D/Core/Log.h>
+#include <Wasp3D/Resources/ResourceManager.h>
 #include <Wasp3D/Objects/BuiltinTypes.h>
 #include <Wasp3D/Runtime/Engine.h>
 #include <Wasp3D/Scene/Scene.h>
@@ -101,11 +102,6 @@ RenderTargetBarrier Transition(RenderTarget* target, ResourceState from, Resourc
     return barrier;
 }
 
-struct Vertex {
-    f32 position[3];
-    f32 normal[3];
-};
-
 // Must match VSInput binding 1 in Engine/Shaders/FSL/Mesh.vert.fsl.
 struct Instance {
     f32 mvp[16];   // clip-space transform, column-major
@@ -113,79 +109,6 @@ struct Instance {
     f32 color[4];
 };
 static_assert(sizeof(Instance) == 128);
-
-enum class Primitive : u32 { Cube, Plane, Sphere, Count };
-constexpr u32 kPrimitiveCount = static_cast<u32>(Primitive::Count);
-
-Primitive ResolvePrimitive(std::string_view mesh) {
-    if (mesh == "builtin:plane") return Primitive::Plane;
-    if (mesh == "builtin:sphere") return Primitive::Sphere;
-    return Primitive::Cube; // "builtin:cube", empty, and (until M2) asset paths
-}
-
-// ---- built-in geometry ----------------------------------------------------
-
-struct MeshData {
-    std::vector<Vertex> vertices;
-    std::vector<u16> indices;
-};
-
-void AddQuad(MeshData& mesh, const f32 n[3], const f32 u[3], const f32 v[3]) {
-    // Face centered at n * 0.5 spanning u and v (unit cube); counter-clockwise seen from outside.
-    const u16 base = static_cast<u16>(mesh.vertices.size());
-    const f32 corners[4][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
-    for (const auto& c : corners) {
-        Vertex vert{};
-        for (int i = 0; i < 3; ++i) {
-            vert.position[i] = n[i] * 0.5f + u[i] * c[0] + v[i] * c[1];
-            vert.normal[i] = n[i];
-        }
-        mesh.vertices.push_back(vert);
-    }
-    for (u16 i : {u16(0), u16(1), u16(2), u16(0), u16(2), u16(3)}) mesh.indices.push_back(static_cast<u16>(base + i));
-}
-
-MeshData MakeCube() {
-    MeshData mesh;
-    // n, u, v with u x v = n so every face winds counter-clockwise from outside.
-    const f32 faces[6][3][3] = {
-        {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}, {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}},
-        {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}, {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}},
-        {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}},  {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}},
-    };
-    for (const auto& f : faces) AddQuad(mesh, f[0], f[1], f[2]);
-    return mesh;
-}
-
-MeshData MakePlane() {
-    // 1x1 plane in XZ facing +Y, centered at the origin.
-    MeshData mesh;
-    const f32 n[3] = {0, 1, 0}, u[3] = {1, 0, 0}, v[3] = {0, 0, -1};
-    AddQuad(mesh, n, u, v);
-    for (Vertex& vert : mesh.vertices) vert.position[1] = 0.f;
-    return mesh;
-}
-
-MeshData MakeSphere(u32 slices = 32, u32 stacks = 16) {
-    // Unit-diameter UV sphere.
-    MeshData mesh;
-    const f32 pi = std::numbers::pi_v<f32>;
-    for (u32 stack = 0; stack <= stacks; ++stack) {
-        const f32 phi = pi * f32(stack) / f32(stacks);
-        for (u32 slice = 0; slice <= slices; ++slice) {
-            const f32 theta = 2.f * pi * f32(slice) / f32(slices);
-            const f32 n[3] = {std::sin(phi) * std::cos(theta), std::cos(phi), -std::sin(phi) * std::sin(theta)};
-            mesh.vertices.push_back({{n[0] * 0.5f, n[1] * 0.5f, n[2] * 0.5f}, {n[0], n[1], n[2]}});
-        }
-    }
-    const u32 row = slices + 1;
-    for (u32 stack = 0; stack < stacks; ++stack)
-        for (u32 slice = 0; slice < slices; ++slice) {
-            const u16 a = u16(stack * row + slice), b = u16(a + row), c = u16(a + 1), d = u16(b + 1);
-            for (u16 i : {a, b, c, c, b, d}) mesh.indices.push_back(i);
-        }
-    return mesh;
-}
 
 // ---- math at the boundary -------------------------------------------------
 
@@ -359,8 +282,8 @@ public:
     void RenderFrame(std::span<Scene* const> scenes) override {
         RenderStats stats;
         stats.frameIndex = m_stats.frameIndex + 1;
-        CollectFrame(scenes, stats);
 
+        // Recover first: CollectFrame uploads meshes into the device it finds.
         bool recreateDevice = (waspTakeForgeResetRequest() & kRecreateDeviceResets) != 0;
 #if defined(WASP_DEBUG)
         if (m_simulateDeviceLostAt != 0 && stats.frameIndex == m_simulateDeviceLostAt) recreateDevice = true;
@@ -371,6 +294,7 @@ public:
         }
         stats.deviceResets = m_stats.deviceResets;
 
+        CollectFrame(scenes, stats);
         if (m_renderer && m_swapChain) Draw(stats);
         m_stats = stats;
     }
@@ -415,15 +339,7 @@ private:
         addShader(m_renderer, &shaderDesc, &m_meshShader);
         if (!m_meshShader) return {ErrorCode::NotFound, "TheForge: engine shaders not found (CompiledShaders/ next to Wasp3D)"};
 
-        const std::array<MeshData, kPrimitiveCount> meshes = {MakeCube(), MakePlane(), MakeSphere()};
-        for (u32 i = 0; i < kPrimitiveCount; ++i) {
-            m_meshes[i].indexCount = u32(meshes[i].indices.size());
-            AddStaticBuffer(meshes[i].vertices.data(), meshes[i].vertices.size() * sizeof(Vertex), DESCRIPTOR_TYPE_VERTEX_BUFFER,
-                            &m_meshes[i].vertexBuffer);
-            AddStaticBuffer(meshes[i].indices.data(), meshes[i].indices.size() * sizeof(u16), DESCRIPTOR_TYPE_INDEX_BUFFER,
-                            &m_meshes[i].indexBuffer);
-        }
-
+        // Meshes upload on first use (UploadMesh), from the engine's ResourceManager.
         BufferLoadDesc instanceDesc = {};
         instanceDesc.mDesc.mDescriptors = DESCRIPTOR_TYPE_VERTEX_BUFFER;
         instanceDesc.mDesc.mMemoryUsage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU;
@@ -434,7 +350,7 @@ private:
             instanceDesc.ppBuffer = &buffer;
             addResource(&instanceDesc, nullptr);
         }
-        waitForAllResourceLoads(); // the CPU-side mesh data above goes out of scope
+        waitForAllResourceLoads();
 
         WASP_LOG_INFO("render backend: %s, GPU '%s'", Name(), m_renderer->pGpu->mGpuVendorPreset.mGpuName);
         return Result::Ok();
@@ -450,10 +366,8 @@ private:
         RemoveSurfaceResources();
         for (Buffer* buffer : m_instanceBuffers)
             if (buffer) removeResource(buffer);
-        for (GpuMesh& mesh : m_meshes) {
-            if (mesh.vertexBuffer) removeResource(mesh.vertexBuffer);
-            if (mesh.indexBuffer) removeResource(mesh.indexBuffer);
-        }
+        for (GpuMesh& mesh : m_meshes) ReleaseMesh(mesh);
+        for (RetiredMesh& retired : m_retired) ReleaseMesh(retired.mesh);
         if (m_meshShader) removeShader(m_renderer, m_meshShader);
         exitRootSignature(m_renderer);
         exitResourceLoaderInterface(m_renderer);
@@ -468,7 +382,8 @@ private:
         m_imageAcquired = nullptr;
         m_cmdRing = {};
         m_meshShader = nullptr;
-        m_meshes = {};
+        m_meshes.clear(); // re-uploaded on demand after device recovery
+        m_retired.clear();
         m_instanceBuffers = {};
         m_frameIndex = 0;
     }
@@ -483,11 +398,57 @@ private:
         return Result::Ok();
     }
 
+    // GPU copy of one ResourceManager mesh; slot index == MeshHandle::index.
     struct GpuMesh {
         Buffer* vertexBuffer = nullptr;
         Buffer* indexBuffer = nullptr;
         u32 indexCount = 0;
+        MeshHandle handle;  // what was uploaded
+        u32 revision = 0;   // ResourceManager revision uploaded
     };
+    // Replaced or unloaded meshes wait until no frame in flight can use them.
+    struct RetiredMesh {
+        GpuMesh mesh;
+        u64 safeAfterFrame = 0;
+    };
+
+    static void ReleaseMesh(GpuMesh& mesh) {
+        if (mesh.vertexBuffer) removeResource(mesh.vertexBuffer);
+        if (mesh.indexBuffer) removeResource(mesh.indexBuffer);
+        mesh = {};
+    }
+
+    void Retire(GpuMesh& mesh) {
+        if (mesh.vertexBuffer || mesh.indexBuffer) m_retired.push_back({mesh, m_stats.frameIndex + kFramesInFlight + 1});
+        mesh = {};
+    }
+
+    void ReleaseRetired(u64 frame) {
+        std::erase_if(m_retired, [&](RetiredMesh& r) {
+            if (r.safeAfterFrame > frame) return false;
+            ReleaseMesh(r.mesh);
+            return true;
+        });
+    }
+
+    // Returns the GPU slot for a live mesh, uploading it (again) if needed; -1 if unusable.
+    i64 UploadMesh(MeshHandle handle, bool& uploaded) {
+        const ResourceManager& resources = m_engine->Resources();
+        const MeshAsset* asset = resources.Get(handle);
+        if (!asset || asset->indices.empty() || !m_renderer) return -1;
+        if (handle.index >= m_meshes.size()) m_meshes.resize(handle.index + 1);
+        GpuMesh& gpu = m_meshes[handle.index];
+        const u32 revision = resources.Revision(handle);
+        if (gpu.handle == handle && gpu.revision == revision && gpu.vertexBuffer) return handle.index;
+        Retire(gpu); // older revision, or a slot reused after an unload
+        AddStaticBuffer(asset->vertices.data(), asset->vertices.size() * sizeof(MeshVertex), DESCRIPTOR_TYPE_VERTEX_BUFFER, &gpu.vertexBuffer);
+        AddStaticBuffer(asset->indices.data(), asset->indices.size() * sizeof(u32), DESCRIPTOR_TYPE_INDEX_BUFFER, &gpu.indexBuffer);
+        gpu.indexCount = u32(asset->indices.size());
+        gpu.handle = handle;
+        gpu.revision = revision;
+        uploaded = true;
+        return handle.index;
+    }
 
     struct CameraView {
         Mat4 viewProj; // reverse-Z
@@ -498,7 +459,7 @@ private:
 
     struct Batch {
         u32 camera = 0;
-        Primitive primitive = Primitive::Cube;
+        u32 mesh = 0; // GPU mesh slot
         u32 firstInstance = 0;
         u32 instanceCount = 0;
     };
@@ -546,7 +507,7 @@ private:
     Result AddPipeline() {
         VertexLayout layout = {};
         layout.mBindingCount = 2;
-        layout.mBindings[0] = {sizeof(Vertex), VERTEX_BINDING_RATE_VERTEX};
+        layout.mBindings[0] = {sizeof(MeshVertex), VERTEX_BINDING_RATE_VERTEX}; // uv not read yet
         layout.mBindings[1] = {sizeof(Instance), VERTEX_BINDING_RATE_INSTANCE};
         auto attrib = [&](ShaderSemantic semantic, TinyImageFormat format, u32 binding, u32 offset) {
             VertexAttrib& a = layout.mAttribs[layout.mAttribCount];
@@ -557,8 +518,8 @@ private:
             a.mOffset = offset;
             ++layout.mAttribCount;
         };
-        attrib(SEMANTIC_POSITION, TinyImageFormat_R32G32B32_SFLOAT, 0, offsetof(Vertex, position));
-        attrib(SEMANTIC_NORMAL, TinyImageFormat_R32G32B32_SFLOAT, 0, offsetof(Vertex, normal));
+        attrib(SEMANTIC_POSITION, TinyImageFormat_R32G32B32_SFLOAT, 0, offsetof(MeshVertex, position));
+        attrib(SEMANTIC_NORMAL, TinyImageFormat_R32G32B32_SFLOAT, 0, offsetof(MeshVertex, normal));
         for (u32 i = 0; i < 8; ++i) // TEXCOORD0..7: mvp (4), world (3), color (1)
             attrib(static_cast<ShaderSemantic>(SEMANTIC_TEXCOORD0 + i), TinyImageFormat_R32G32B32A32_SFLOAT, 1, i * 16);
 
@@ -600,7 +561,7 @@ private:
         m_swapChain = nullptr;
     }
 
-    // Walks the typed pools once: cameras, meshes per primitive, GUI counts.
+    // Walks the typed pools once: cameras, meshes per GPU mesh slot, GUI counts.
     void CollectFrame(std::span<Scene* const> scenes, RenderStats& stats) {
         const TypeRegistry& types = m_engine->Types();
         const TypeInfo* cameraType = types.Find(Camera::kTypeName);
@@ -609,6 +570,9 @@ private:
 
         m_cameras.clear();
         for (auto& list : m_meshWorlds) list.clear();
+        ReleaseRetired(stats.frameIndex);
+        ResourceManager& resources = m_engine->Resources();
+        bool uploaded = false;
         for (Scene* scene : scenes) {
             scene->ForEachOfType(*cameraType, [&](ObjectId id, void*) {
                 const ObjectRecord* record = scene->Record(id);
@@ -625,7 +589,11 @@ private:
                 const auto* mesh = static_cast<const MeshObjectData*>(data);
                 if (!record->active || !mesh->visible) return;
                 ++stats.visibleMeshes;
-                m_meshWorlds[static_cast<u32>(ResolvePrimitive(mesh->mesh))].push_back({record->world, mesh->color});
+                // Missing meshes were logged once by the ResourceManager; they draw nothing.
+                const i64 slot = UploadMesh(resources.AcquireMesh(mesh->mesh), uploaded);
+                if (slot < 0) return;
+                if (usize(slot) >= m_meshWorlds.size()) m_meshWorlds.resize(usize(slot) + 1);
+                m_meshWorlds[usize(slot)].push_back({record->world, mesh->color});
             });
             for (u32 i = 0; i < types.Count(); ++i) {
                 const TypeInfo& type = *types.At(i);
@@ -633,20 +601,22 @@ private:
                 scene->ForEachOfType(type, [&](ObjectId, void*) { ++stats.guiElements; });
             }
         }
+        // New uploads read CPU data the ResourceManager may replace on Reload: finish them now.
+        if (uploaded) waitForAllResourceLoads();
         std::stable_sort(m_cameras.begin(), m_cameras.end(), [](const CameraView& a, const CameraView& b) {
             return a.priority != b.priority ? a.priority < b.priority : a.order < b.order;
         });
     }
 
-    // Writes per-instance data for every (camera, primitive) pair into this
+    // Writes per-instance data for every (camera, mesh) pair into this
     // frame's instance stream and returns the draws.
     void BuildBatches(Instance* out) {
         m_batches.clear();
         u32 written = 0;
         bool warned = false;
         for (u32 c = 0; c < m_cameras.size(); ++c) {
-            for (u32 p = 0; p < kPrimitiveCount; ++p) {
-                Batch batch{c, static_cast<Primitive>(p), written, 0};
+            for (u32 p = 0; p < m_meshWorlds.size(); ++p) {
+                Batch batch{c, p, written, 0};
                 for (const MeshInstance& mesh : m_meshWorlds[p]) {
                     if (written == kMaxInstancesPerFrame) {
                         if (!warned) WASP_LOG_WARNING("TheForge backend: more than %u mesh instances this frame; rest skipped", kMaxInstancesPerFrame);
@@ -716,12 +686,12 @@ private:
             if (batch < m_batches.size() && m_batches[batch].camera == pass) cmdBindPipeline(cmd, m_meshPipeline);
             for (; batch < m_batches.size() && m_batches[batch].camera == pass; ++batch) {
                 const Batch& b = m_batches[batch];
-                const GpuMesh& mesh = m_meshes[static_cast<u32>(b.primitive)];
+                const GpuMesh& mesh = m_meshes[b.mesh];
                 Buffer* streams[2] = {mesh.vertexBuffer, instances};
-                const u32 strides[2] = {sizeof(Vertex), sizeof(Instance)};
+                const u32 strides[2] = {sizeof(MeshVertex), sizeof(Instance)};
                 const u64 offsets[2] = {0, u64(b.firstInstance) * sizeof(Instance)};
                 cmdBindVertexBuffer(cmd, 2, streams, strides, offsets);
-                cmdBindIndexBuffer(cmd, mesh.indexBuffer, INDEX_TYPE_UINT16, 0);
+                cmdBindIndexBuffer(cmd, mesh.indexBuffer, INDEX_TYPE_UINT32, 0);
                 cmdDrawIndexedInstanced(cmd, mesh.indexCount, 0, b.instanceCount, 0, 0);
                 ++stats.drawCalls;
             }
@@ -772,7 +742,8 @@ private:
     GpuCmdRing m_cmdRing = {};
     Semaphore* m_imageAcquired = nullptr;
     Shader* m_meshShader = nullptr;
-    std::array<GpuMesh, kPrimitiveCount> m_meshes{};
+    std::vector<GpuMesh> m_meshes;       // indexed by MeshHandle::index
+    std::vector<RetiredMesh> m_retired;
     std::array<Buffer*, kFramesInFlight> m_instanceBuffers{};
     u32 m_frameIndex = 0;
 
@@ -788,7 +759,7 @@ private:
 
     // per-frame scratch, kept to avoid reallocations
     std::vector<CameraView> m_cameras;
-    std::array<std::vector<MeshInstance>, kPrimitiveCount> m_meshWorlds;
+    std::vector<std::vector<MeshInstance>> m_meshWorlds; // per GPU mesh slot
     std::vector<Batch> m_batches;
 
     RenderStats m_stats;

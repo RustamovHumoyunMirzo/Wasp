@@ -45,7 +45,7 @@ with `WASP_BUILD_SHARED=OFF`, and the host registers languages itself.
 | `Scripting/<Lang>/` | One scripting-language plugin per folder (`WaspScript<Lang>`). `Example/` is the reference. |
 | `Samples/` | Hosts in pure C, which proves the C ABI is sufficient. `HelloWasp` (console, Null renderer), `HelloWaspWindow` (Win32 window, TheForge). |
 | `Engine/Shaders/FSL/` | Engine shaders in TheForge's FSL, compiled at build time (`shaders.list`). |
-| `Tests/` | Unit tests (`WaspTests`, self-contained framework in `WaspTest.h`). |
+| `Tests/` | Unit tests (`WaspTests`, self-contained framework in `WaspTest.h`); `Tests/GameModule/` is the reference native game module. |
 | `Docs/` | Architecture, guides, decision records (ADRs), roadmap. Index: `Docs/README.md`. |
 | `cmake/` | Build modules (`WaspOptions`, `WaspCompiler`, `WaspModule`, `WaspTheForge`). |
 | `ThirdParty/TheForge/` | Submodule. **Never edit**; adapt in `cmake/WaspTheForge.cmake` or the backend. |
@@ -113,8 +113,12 @@ are installed. Static check: configure with `-DWASP_BUILD_SHARED=OFF`.
 - New object type → [`Docs/Guides/AddingAnObjectType.md`](Docs/Guides/AddingAnObjectType.md)
 - New behavior (C++) → [`Docs/Guides/AddingABehavior.md`](Docs/Guides/AddingABehavior.md)
 - New scripting language → [`Docs/Guides/AddingAScriptingLanguage.md`](Docs/Guides/AddingAScriptingLanguage.md)
+- Game's own C++ types/behaviors → [`Docs/Guides/AddingAGameModule.md`](Docs/Guides/AddingAGameModule.md)
+- Assets / resource paths → [`Docs/Architecture/Resources.md`](Docs/Architecture/Resources.md)
 - New C ABI function → [`Docs/Architecture/CApi.md`](Docs/Architecture/CApi.md) checklist
 - Rendering / TheForge work → [`Docs/Architecture/Rendering.md`](Docs/Architecture/Rendering.md)
+- Scene files / serialization → [`Docs/Architecture/Serialization.md`](Docs/Architecture/Serialization.md)
+  (never write per-type save code: it all goes through reflection)
 - Style → [`Docs/Guides/CodingStandards.md`](Docs/Guides/CodingStandards.md)
 
 ## Licensing

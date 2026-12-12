@@ -50,3 +50,8 @@ Example: a `Light` type.
 
 The new type then appears in the C ABI, every scripting language and (later) the
 editor inspector with no further work.
+
+Game code adds types the same way from a native game module, without touching
+the engine: see [AddingAGameModule.md](AddingAGameModule.md). Fields flagged
+`FieldFlags::Transient` are not saved in scenes; every other writable field is
+([Serialization](../Architecture/Serialization.md)).

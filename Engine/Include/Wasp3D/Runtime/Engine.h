@@ -7,6 +7,7 @@
 #include <Wasp3D/Core/Export.h>
 #include <Wasp3D/Core/Result.h>
 #include <Wasp3D/Render/RenderBackend.h>
+#include <Wasp3D/Resources/ResourceManager.h>
 #include <Wasp3D/Scripting/ScriptHost.h>
 #include <Wasp3D/TBA/BehaviorRegistry.h>
 
@@ -17,11 +18,19 @@
 namespace wasp {
 
 class Scene;
+class GameModuleHost;
+struct GameModule;
 
 struct EngineConfig {
     std::string appName = "Wasp";
     std::string pluginDirectory; // empty: do not load script plugins
+    std::string contentDirectory; // asset paths resolve here (empty: working directory)
     WaspRenderBackend renderBackend = WASP_RENDER_BACKEND_NULL;
+    // Native game modules (ADR 0013): library paths (shared builds) and modules
+    // linked into the executable (static builds, WASP_DECLARE_GAME_MODULE).
+    // A module that fails to load or register fails engine creation.
+    std::vector<std::string> gameModules;
+    std::vector<const GameModule*> staticGameModules;
 };
 
 class WASP_API Engine : NonCopyable {
@@ -37,6 +46,10 @@ public:
     ScriptHost& Scripts() { return *m_scripts; }
     const ScriptHost& Scripts() const { return *m_scripts; }
     RenderBackend& Renderer() { return *m_renderer; }
+    ResourceManager& Resources() { return *m_resources; }
+    const ResourceManager& Resources() const { return *m_resources; }
+    u32 GameModuleCount() const;
+    const GameModule* GameModuleAt(u32 index) const;
 
     Scene* CreateScene(std::string_view name);
     void DestroyScene(Scene* scene);
@@ -46,12 +59,16 @@ public:
     u64 FrameIndex() const { return m_frameIndex; }
 
 private:
-    Engine() = default;
+    Engine(); // out of line: members hold types that are incomplete here (MSVC instantiates exported members)
     Result Initialize(const EngineConfig& config);
 
     EngineConfig m_config;
+    // First member: destroyed last, so module libraries stay mapped while the
+    // registries that point into their code are torn down.
+    std::unique_ptr<GameModuleHost> m_modules;
     std::unique_ptr<TypeRegistry> m_types;
     std::unique_ptr<BehaviorRegistry> m_behaviors;
+    std::unique_ptr<ResourceManager> m_resources;
     std::unique_ptr<RenderBackend> m_renderer;
     std::unique_ptr<ScriptHost> m_scripts;
     std::vector<std::unique_ptr<Scene>> m_scenes;

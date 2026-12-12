@@ -159,6 +159,12 @@ WASP_C_API const char* wasp_last_error(void);
 WASP_C_API const char* wasp_result_string(WaspResult result);
 
 WASP_C_API WaspResult wasp_engine_create(const WaspEngineDesc* desc, WaspEngine** outEngine);
+/* Same, and loads native game modules (C++ libraries made with WASP_GAME_MODULE,
+ * ADR 0013) from the given UTF-8 library paths: their object types register
+ * before the type registry locks. Any module failure fails engine creation
+ * (wasp_last_error and the log say why). Added in API v1, additive. */
+WASP_C_API WaspResult wasp_engine_create_with_modules(const WaspEngineDesc* desc, const char* const* modulePaths,
+                                                      uint32_t moduleCount, WaspEngine** outEngine);
 WASP_C_API void wasp_engine_destroy(WaspEngine* engine);
 /* Advances every scene: behaviors start/update, transforms resolve, frame renders. */
 WASP_C_API void wasp_engine_tick(WaspEngine* engine, float deltaSeconds);
@@ -218,6 +224,23 @@ WASP_C_API WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRen
 WASP_C_API const char* wasp_engine_renderer_name(const WaspEngine* engine);
 
 /* ------------------------------------------------------------------------- */
+/* Resources (ADR 0014)                                                      */
+/* ------------------------------------------------------------------------- */
+/* Asset paths stored in object fields (MeshObject "mesh") resolve against the
+ * content directory: relative, '/'-separated, never leaving the directory.
+ * "builtin:cube|plane|sphere" are engine meshes. Formats: .obj (more later). */
+
+/* UTF-8 folder for relative asset paths (default: the working directory). */
+WASP_C_API WaspResult wasp_resources_set_content_directory(WaspEngine* engine, const char* directory);
+/* Loads the mesh if needed and reports its size. Either out pointer may be NULL.
+ * A path that failed once keeps failing until wasp_resources_reload. */
+WASP_C_API WaspResult wasp_resources_mesh_info(WaspEngine* engine, const char* path, uint32_t* outVertexCount,
+                                               uint32_t* outIndexCount);
+/* Re-reads a mesh from disk (hot reload); renderers pick up the new data on the
+ * next frame. On failure the previous data stays in use. */
+WASP_C_API WaspResult wasp_resources_reload(WaspEngine* engine, const char* path);
+
+/* ------------------------------------------------------------------------- */
 /* Scenes and objects                                                        */
 /* ------------------------------------------------------------------------- */
 
@@ -240,6 +263,28 @@ WASP_C_API WaspObjectId wasp_object_first_child(const WaspScene* scene, WaspObje
 WASP_C_API WaspObjectId wasp_object_next_sibling(const WaspScene* scene, WaspObjectId object);
 /* Iterates root objects: pass WASP_NULL_OBJECT to get the first root. */
 WASP_C_API WaspObjectId wasp_scene_next_root(const WaspScene* scene, WaspObjectId previousRoot);
+
+/* Scene serialization, text format (".wscene", ADR 0011; added in API v1,
+ * additive). Reflection-driven: every non-transient, writable field and behavior
+ * property is saved, so new fields need no serializer change.
+ *
+ * save_text: *outLength receives the text length (without the terminating NUL).
+ *   Pass buffer = NULL to query it; otherwise capacity must be > *outLength or
+ *   WASP_ERROR_INVALID_ARGUMENT is returned and nothing is written.
+ * load_text / load_file: create the objects in 'scene'; root objects of the text
+ *   become children of 'parent' (WASP_NULL_OBJECT: scene roots). All or nothing:
+ *   on error no object is left behind, and wasp_last_error() names the line.
+ * save_file: replaces the file atomically. Paths are UTF-8.
+ * Binary format (".wsceneb", ADR 0012): the same data for shipped games, with
+ * the same buffer contract. load_file reads both formats (binary files are
+ * recognized by their "WSCB" magic). */
+WASP_C_API WaspResult wasp_scene_save_text(const WaspScene* scene, char* buffer, size_t capacity, size_t* outLength);
+WASP_C_API WaspResult wasp_scene_load_text(WaspScene* scene, const char* text, size_t length, WaspObjectId parent);
+WASP_C_API WaspResult wasp_scene_save_file(const WaspScene* scene, const char* path);
+WASP_C_API WaspResult wasp_scene_load_file(WaspScene* scene, const char* path, WaspObjectId parent);
+WASP_C_API WaspResult wasp_scene_save_binary(const WaspScene* scene, void* buffer, size_t capacity, size_t* outSize);
+WASP_C_API WaspResult wasp_scene_load_binary(WaspScene* scene, const void* data, size_t size, WaspObjectId parent);
+WASP_C_API WaspResult wasp_scene_save_binary_file(const WaspScene* scene, const char* path);
 
 /* Field access by name (convenient) or by WaspField (fast, cache the pointer). */
 WASP_C_API WaspResult wasp_object_get(const WaspScene* scene, WaspObjectId object, const char* field, WaspValue* outValue);

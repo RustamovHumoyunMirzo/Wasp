@@ -119,11 +119,12 @@ Per frame, straight from the typed pools (TBA, no component lookups):
 1. Every active `Camera` in every scene, sorted by `priority` (higher renders
    later, on top). The first pass clears color with its `clearColor`; every pass
    clears depth. View = inverse of the camera's world matrix.
-2. Every active `MeshObject` with `visible`, grouped by primitive. `mesh` selects a
-   built-in primitive: `builtin:cube` (also the fallback for empty and, until the
-   M2 resource system, asset paths), `builtin:plane`, `builtin:sphere` (all unit
-   size). `color` is the base color until materials exist.
-3. One instanced draw per (camera, primitive). Per-instance data (clip transform,
+2. Every active `MeshObject` with `visible`, grouped by mesh. `mesh` is a
+   resource path (`Docs/Architecture/Resources.md`): `builtin:cube` (also for
+   empty), `builtin:plane`, `builtin:sphere`, or an asset such as
+   `Meshes/pyramid.obj`. Meshes upload on first use and again after
+   `Reload`; missing ones draw nothing. `color` is the base color until materials exist.
+3. One instanced draw per (camera, mesh). Per-instance data (clip transform,
    world 3x3, color) goes into a persistently mapped vertex stream, 128 bytes per
    instance, up to 16384 instances per frame; the pass needs no descriptor sets.
 4. Simple directional lighting in the vertex shader.
@@ -203,6 +204,5 @@ version line in the log and no PIX capture markers. See `Docs/ThirdParty.md`.
 
 ## Later
 
-Render graph, resource system (mesh/material assets: `MeshObjectData::mesh` is
-already an asset path), GUI rendering for `Gui*` types, the visibility buffer
+Render graph, materials and textures (resource system), GUI rendering for `Gui*` types, the visibility buffer
 from TheForge samples, and multi-viewport for the editor.

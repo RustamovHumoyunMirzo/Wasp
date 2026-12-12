@@ -19,14 +19,21 @@ set(WASP3D_SOURCES
     Source/Objects/BuiltinTypes.Methods.cpp
     Source/Platform/DynamicLibrary.cpp
     Source/Platform/Environment.cpp
+    Source/Platform/FileSystem.cpp
     Source/Platform/PlatformContext.cpp
     Source/Reflection/TypeRegistry.cpp
     Source/Render/Null/NullRenderBackend.cpp
     Source/Render/RenderBackendFactory.cpp
+    Source/Resources/BuiltinMeshes.cpp
+    Source/Resources/ObjLoader.cpp
+    Source/Resources/ResourceManager.cpp
     Source/Runtime/Engine.cpp
+    Source/Runtime/GameModules.cpp
     Source/Scene/ObjectRef.cpp
     Source/Scene/Scene.cpp
     Source/Scripting/ScriptHost.cpp
+    Source/Serialization/SceneBinary.cpp
+    Source/Serialization/SceneText.cpp
     Source/TBA/BehaviorRegistry.cpp
 )
 

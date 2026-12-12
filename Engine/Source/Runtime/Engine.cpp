@@ -6,6 +6,7 @@
 #include <Wasp3D/Scene/Scene.h>
 
 #include "Render/RenderBackendFactory.h"
+#include "GameModules.h"
 
 #include <algorithm>
 
@@ -22,15 +23,23 @@ Result Engine::Initialize(const EngineConfig& config) {
     m_config = config;
     WASP_LOG_INFO("Wasp3D %s starting on %s (%s)", wasp_version_string(), WASP_PLATFORM_NAME, config.appName.c_str());
 
-    // 1. Types: built-ins, then (future) native game modules. Locked afterwards.
+    // 1. Types: built-ins, then native game modules (ADR 0013). Locked afterwards.
+    m_modules = std::make_unique<GameModuleHost>();
+    for (const GameModule* module : config.staticGameModules) WASP_TRY(m_modules->AddStatic(module));
+    for (const std::string& path : config.gameModules) WASP_TRY(m_modules->Load(path));
     m_types = std::make_unique<TypeRegistry>();
     RegisterBuiltinTypes(*m_types);
+    WASP_TRY(m_modules->RegisterTypes(*m_types));
     WASP_TRY(m_types->Finalize());
 
-    // 2. Behaviors are registered by native code and by script languages.
+    // 2. Behaviors are registered by native code (game modules first) and by script languages.
     m_behaviors = std::make_unique<BehaviorRegistry>(*m_types);
+    WASP_TRY(m_modules->RegisterBehaviors(*this));
 
-    // 3. Rendering.
+    // 3. Resources (asset paths in object fields), then rendering, which reads them.
+    m_resources = std::make_unique<ResourceManager>();
+    m_resources->SetContentDirectory(config.contentDirectory);
+
     WASP_TRY(CreateRenderBackend(config.renderBackend, m_renderer));
     WASP_TRY(m_renderer->Initialize(*this));
     WASP_LOG_INFO("Render backend: %s", m_renderer->Name());
@@ -44,6 +53,8 @@ Result Engine::Initialize(const EngineConfig& config) {
     return Result::Ok();
 }
 
+Engine::Engine() = default;
+
 Engine::~Engine() {
     // Order matters: behavior instances may live in plugin code, so scenes go
     // before languages, and languages before the libraries that hold them.
@@ -51,8 +62,12 @@ Engine::~Engine() {
     m_scenes.clear();
     if (m_scripts) m_scripts->Shutdown();
     if (m_renderer) m_renderer->Shutdown();
+    if (m_modules) m_modules->Shutdown(*this); // libraries close when m_modules is destroyed, last
     WASP_LOG_INFO("Wasp3D shut down");
 }
+
+u32 Engine::GameModuleCount() const { return m_modules ? m_modules->Count() : 0; }
+const GameModule* Engine::GameModuleAt(u32 index) const { return m_modules ? m_modules->At(index) : nullptr; }
 
 Scene* Engine::CreateScene(std::string_view name) {
     m_scenes.push_back(std::make_unique<Scene>(*this, name));

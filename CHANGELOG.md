@@ -5,6 +5,26 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- Scene text format `.wscene` (ADR 0011, `Docs/Architecture/Serialization.md`):
+  reflection-driven save/load of objects, hierarchy, behaviors and object
+  references; all-or-nothing loading with line-numbered errors; loading under a
+  parent object. C++ `SaveSceneText`/`LoadSceneText`/`...File`, C ABI
+  `wasp_scene_save_text`/`load_text`/`save_file`/`load_file`. `HelloWasp` saves
+  and reloads its scene.
+- `Platform/FileSystem`: UTF-8 paths on all platforms, atomic file replace.
+- Binary scene format `.wsceneb` (ADR 0012): same reflection walk as text,
+  bounds-checked all-or-nothing loader (truncation/bit-flip tested);
+  `LoadSceneFile` reads both. C ABI `wasp_scene_save_binary`/`load_binary`/
+  `save_binary_file`.
+- Native game modules (ADR 0013, `Docs/Guides/AddingAGameModule.md`): C++ types
+  and behaviors registered before the type registry locks, from shared libraries
+  (`EngineConfig::gameModules`) or linked ones (`staticGameModules`, iOS);
+  toolchain/ABI tag check; `WASP_GAME_MODULE`, `wasp_add_game_module` (CMake),
+  C ABI `wasp_engine_create_with_modules`.
+- Resource system (ADR 0014, `Docs/Architecture/Resources.md`): `ResourceManager`
+  with generational `MeshHandle`s, portable content-relative asset paths,
+  built-in primitives as resources, Wavefront OBJ meshes, hot reload with
+  revisions. C ABI `wasp_resources_set_content_directory`/`mesh_info`/`reload`.
 - **TheForge render backend (Direct3D 12, Windows/MSVC)**, milestone M1: TheForge
   v1.63 built as a CMake static library (`cmake/WaspTheForge.cmake`, ADR 0008),
   FSL shaders compiled at build time (`Engine/Shaders/FSL`), instanced forward pass
@@ -46,6 +66,9 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
   `WASP_BUILD_SHARED` (static Wasp3D + plugins), `WASP_SCRIPT_PLUGIN_ENTRY` macro,
   `ios-xcode` and `android-arm64` presets, ADR 0005, platform matrix docs.
 ### Changed
+- TheForge backend draws any mesh resource (uploaded on first use, re-uploaded
+  on reload, deferred release), 32-bit indices, 32-byte vertices with UVs.
+  `HelloWaspWindow` renders an OBJ pyramid from its `Content/` folder.
 - Rewrote `ConceptTBA.txt`: identity vs. behavior, capabilities, scopes, invariants,
   comparison with inheritance/ECS, and a glossary.
 - `ScriptHost::LoadPlugins` returns `NotSupported` where runtime loading is forbidden (iOS).

@@ -6,8 +6,8 @@
 namespace wasp {
 
 struct MeshObjectData {
-    std::string mesh;     // asset path (resource system: M2) or a built-in primitive:
-                          // "builtin:cube" (default when empty), "builtin:plane", "builtin:sphere"
+    std::string mesh;     // ResourceManager path: "Meshes/crate.obj" (content directory) or a
+                          // built-in: "builtin:cube" (default when empty), "builtin:plane", "builtin:sphere"
     std::string material; // asset path
     Color color{0.8f, 0.8f, 0.8f, 1.f}; // base color until materials exist
     bool visible = true;

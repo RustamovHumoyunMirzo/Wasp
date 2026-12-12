@@ -6,6 +6,8 @@
 #include <Wasp3D/Core/Log.h>
 #include <Wasp3D/Runtime/Engine.h>
 #include <Wasp3D/Scene/Scene.h>
+#include <Wasp3D/Serialization/SceneBinary.h>
+#include <Wasp3D/Serialization/SceneText.h>
 #include <wasp/wasp.h>
 #include <wasp/wasp_platform.h>
 #include <wasp/wasp_script.h>
@@ -13,7 +15,10 @@
 #include "Internal/CHandles.h"
 #include "Platform/PlatformContext.h"
 
+#include <cstring>
+#include <span>
 #include <string>
+#include <vector>
 
 #ifndef WASP_VERSION_STRING
 #    define WASP_VERSION_STRING "0.0.0"
@@ -69,7 +74,12 @@ const char* wasp_result_string(WaspResult result) {
 // ---- engine ---------------------------------------------------------------
 
 WaspResult wasp_engine_create(const WaspEngineDesc* desc, WaspEngine** outEngine) {
-    WASP_CHECK_ARG(desc && outEngine);
+    return wasp_engine_create_with_modules(desc, nullptr, 0, outEngine);
+}
+
+WaspResult wasp_engine_create_with_modules(const WaspEngineDesc* desc, const char* const* modulePaths, uint32_t moduleCount,
+                                           WaspEngine** outEngine) {
+    WASP_CHECK_ARG(desc && outEngine && (modulePaths || moduleCount == 0));
     *outEngine = nullptr;
     if (desc->apiVersion != WASP_API_VERSION) return Fail(WASP_ERROR_VERSION_MISMATCH, "host built against another WASP_API_VERSION");
     if (desc->logCallback) SetLogSink(desc->logCallback, desc->logUserData);
@@ -78,6 +88,10 @@ WaspResult wasp_engine_create(const WaspEngineDesc* desc, WaspEngine** outEngine
     if (desc->appName) config.appName = desc->appName;
     if (desc->pluginDirectory) config.pluginDirectory = desc->pluginDirectory;
     config.renderBackend = desc->renderBackend;
+    for (uint32_t i = 0; i < moduleCount; ++i) {
+        WASP_CHECK_ARG(modulePaths[i]);
+        config.gameModules.emplace_back(modulePaths[i]);
+    }
 
     std::unique_ptr<Engine> engine;
     const Result r = Engine::Create(config, engine);
@@ -104,6 +118,28 @@ WaspResult wasp_engine_set_render_surface(WaspEngine* engine, const WaspRenderSu
 WaspResult wasp_engine_resize_render_surface(WaspEngine* engine, uint32_t width, uint32_t height) {
     WASP_CHECK_ARG(engine);
     return Report(FromC(engine)->Renderer().ResizeSurface(width, height));
+}
+
+WaspResult wasp_resources_set_content_directory(WaspEngine* engine, const char* directory) {
+    WASP_CHECK_ARG(engine && directory);
+    FromC(engine)->Resources().SetContentDirectory(directory);
+    return WASP_OK;
+}
+
+WaspResult wasp_resources_mesh_info(WaspEngine* engine, const char* path, uint32_t* outVertexCount, uint32_t* outIndexCount) {
+    WASP_CHECK_ARG(engine && path);
+    ResourceManager& resources = FromC(engine)->Resources();
+    MeshHandle handle;
+    if (Result r = resources.LoadMesh(path, handle); !r.IsOk()) return Report(r);
+    const MeshAsset* mesh = resources.Get(handle);
+    if (outVertexCount) *outVertexCount = u32(mesh->vertices.size());
+    if (outIndexCount) *outIndexCount = u32(mesh->indices.size());
+    return WASP_OK;
+}
+
+WaspResult wasp_resources_reload(WaspEngine* engine, const char* path) {
+    WASP_CHECK_ARG(engine && path);
+    return Report(FromC(engine)->Resources().Reload(path));
 }
 
 WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* outStats) {
@@ -169,6 +205,56 @@ int wasp_object_is_alive(const WaspScene* scene, WaspObjectId object) {
 const WaspType* wasp_object_type(const WaspScene* scene, WaspObjectId object) {
     const ObjectRecord* rec = scene ? FromC(scene)->Record(Id(object)) : nullptr;
     return rec ? ToC(rec->type) : nullptr;
+}
+
+// ---- scene serialization --------------------------------------------------
+
+WaspResult wasp_scene_save_text(const WaspScene* scene, char* buffer, size_t capacity, size_t* outLength) {
+    WASP_CHECK_ARG(scene && outLength);
+    std::string text;
+    if (Result r = SaveSceneText(*FromC(scene), text); !r.IsOk()) return Report(r);
+    *outLength = text.size();
+    if (!buffer) return WASP_OK;
+    if (capacity <= text.size()) return Report({ErrorCode::InvalidArgument, "buffer too small for the scene text (query the length first)"});
+    std::memcpy(buffer, text.data(), text.size());
+    buffer[text.size()] = '\0';
+    return WASP_OK;
+}
+
+WaspResult wasp_scene_load_text(WaspScene* scene, const char* text, size_t length, WaspObjectId parent) {
+    WASP_CHECK_ARG(scene && (text || length == 0));
+    return Report(LoadSceneText(*FromC(scene), std::string_view(text ? text : "", length), Id(parent)));
+}
+
+WaspResult wasp_scene_save_file(const WaspScene* scene, const char* path) {
+    WASP_CHECK_ARG(scene && path);
+    return Report(SaveSceneFile(*FromC(scene), path));
+}
+
+WaspResult wasp_scene_load_file(WaspScene* scene, const char* path, WaspObjectId parent) {
+    WASP_CHECK_ARG(scene && path);
+    return Report(LoadSceneFile(*FromC(scene), path, Id(parent)));
+}
+
+WaspResult wasp_scene_save_binary(const WaspScene* scene, void* buffer, size_t capacity, size_t* outSize) {
+    WASP_CHECK_ARG(scene && outSize);
+    std::vector<u8> data;
+    if (Result r = SaveSceneBinary(*FromC(scene), data); !r.IsOk()) return Report(r);
+    *outSize = data.size();
+    if (!buffer) return WASP_OK;
+    if (capacity < data.size()) return Report({ErrorCode::InvalidArgument, "buffer too small for the binary scene (query the size first)"});
+    std::memcpy(buffer, data.data(), data.size());
+    return WASP_OK;
+}
+
+WaspResult wasp_scene_load_binary(WaspScene* scene, const void* data, size_t size, WaspObjectId parent) {
+    WASP_CHECK_ARG(scene && (data || size == 0));
+    return Report(LoadSceneBinary(*FromC(scene), std::span<const u8>(static_cast<const u8*>(data), size), Id(parent)));
+}
+
+WaspResult wasp_scene_save_binary_file(const WaspScene* scene, const char* path) {
+    WASP_CHECK_ARG(scene && path);
+    return Report(SaveSceneBinaryFile(*FromC(scene), path));
 }
 
 WaspResult wasp_object_set_parent(WaspScene* scene, WaspObjectId object, WaspObjectId parent) {

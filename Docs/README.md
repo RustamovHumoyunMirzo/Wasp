@@ -9,6 +9,8 @@
 | [Reflection](Architecture/Reflection.md) | How fields/methods are declared once and consumed everywhere. |
 | [Scripting](Architecture/Scripting.md) | Language plugins and why one change reaches all languages. |
 | [C ABI](Architecture/CApi.md) | Stability rules and the checklist for adding functions. |
+| [Resources](Architecture/Resources.md) | Asset paths, `ResourceManager`, meshes (OBJ), hot reload. |
+| [Serialization](Architecture/Serialization.md) | Scene text format (`.wscene`), save/load API. |
 | [Rendering](Architecture/Rendering.md) | Render backend boundary and the TheForge integration plan. |
 | [Platforms](Architecture/Platforms.md) | Windows / Linux / macOS / Android targets and toolchains. |
 | **Guides** | |

@@ -9,6 +9,7 @@
 #include <wasp/wasp_script.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 
 static const char* ValueTypeName(WaspValueType t) {
     static const char* names[] = {"none", "bool", "int", "float", "vec2", "vec3", "vec4", "quat", "color", "string", "object"};
@@ -33,6 +34,25 @@ static void PrintTypes(const WaspEngine* engine) {
                    ValueTypeName(wasp_method_return_type(method)));
         }
     }
+}
+
+/* Saves the scene as text (ADR 0011), prints it, and loads it into a new scene. */
+static void SaveAndReload(WaspEngine* engine, WaspScene* scene) {
+    size_t length = 0;
+    char* text;
+    WaspScene* copy = NULL;
+    if (wasp_scene_save_text(scene, NULL, 0, &length) != WASP_OK) return;
+    text = (char*)malloc(length + 1);
+    if (!text) return;
+    if (wasp_scene_save_text(scene, text, length + 1, &length) == WASP_OK) {
+        printf("\nScene as text (%u bytes):\n%s", (unsigned)length, text);
+        wasp_scene_create(engine, "Copy", &copy);
+        if (wasp_scene_load_text(copy, text, length, WASP_NULL_OBJECT) == WASP_OK)
+            printf("Reloaded into scene 'Copy': %u objects\n", wasp_scene_object_count(copy));
+        else
+            printf("Reload failed: %s\n", wasp_last_error());
+    }
+    free(text);
 }
 
 int main(int argc, char** argv) {
@@ -78,6 +98,7 @@ int main(int argc, char** argv) {
     printf("Player rotation after 3 frames: (%.4f, %.4f, %.4f, %.4f)\n", value.as.vec[0], value.as.vec[1],
            value.as.vec[2], value.as.vec[3]);
     printf("Objects in scene: %u\n", wasp_scene_object_count(scene));
+    SaveAndReload(engine, scene);
 
     wasp_engine_destroy(engine);
     return 0;

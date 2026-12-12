@@ -12,7 +12,7 @@
 - [x] TheForge submodule (v1.63)
 - [x] Platform layer: detection macros, static linking model for iOS (runtime-only target)
 
-## M1: TheForge rendering (current)
+## M1: TheForge rendering (remaining steps need hardware: arm64 Android device, Mac, Linux host)
 - [x] MSVC build; TheForge built as a CMake static library (D3D12), no TheForge edits (ADR 0008)
 - [x] FSL shader compilation in the build (`wasp_add_fsl_shaders`)
 - [x] TheForge backend: device, swapchain, reverse-Z depth, instanced forward pass drawing `MeshObject`s per `Camera` (priority, clear color), built-in cube/plane/sphere
@@ -27,10 +27,13 @@
 - [ ] Build and run on a Mac (macOS and iOS); Cocoa / UIKit host samples
 - [ ] Linux (Vulkan): OS source list, Xlib / Wayland surfaces
 
-## M2: Assets and serialization
-- [ ] Reflection-driven scene serialization (text format for diffs + binary for runtime)
-- [ ] Resource system: meshes, materials, textures, audio clips, fonts (handles, async loading)
-- [ ] Native game modules (register types/behaviors from a game DLL before `Finalize`)
+## M2: Assets and serialization (current)
+- [x] Reflection-driven scene text format (`.wscene`, ADR 0011): hierarchy, behaviors, object references, C ABI, atomic files
+- [x] Binary scene format (`.wsceneb`, ADR 0012), read by the same `LoadSceneFile`
+- [x] Native game modules (ADR 0013): C++ types and behaviors from a game library (or linked, static builds), ABI-tag checked
+- [x] Resource system, first slice (ADR 0014): `ResourceManager`, portable asset paths, OBJ meshes, built-ins as resources, hot reload, renderer uploads
+- [ ] Resource system, next: async loading, textures, materials, audio clips, fonts
+- [ ] Asset pipeline: import and cook (binary meshes, text to binary scenes), glTF (dependency ADR)
 
 ## M3: First real scripting language
 - [ ] Choose (Lua / C# / other: ADR; must run without JIT on iOS), implement the generic binder per `AddingAScriptingLanguage.md`

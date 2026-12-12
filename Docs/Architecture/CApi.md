@@ -17,6 +17,13 @@ interface** of Wasp3D.
 - The engine never owns windows: hosts attach a native surface with
   `wasp_engine_set_render_surface` (see `Docs/Architecture/Rendering.md`). On
   Android, call `wasp_android_set_activity` before `wasp_engine_create`.
+- Native game modules: `wasp_engine_create_with_modules` (C++ libraries, ADR 0013).
+- Resources: `wasp_resources_set_content_directory`, `wasp_resources_mesh_info`,
+  `wasp_resources_reload` (see `Docs/Architecture/Resources.md`).
+- Scene files: `wasp_scene_save_text` / `load_text` / `save_file` / `load_file`,
+  binary `wasp_scene_save_binary` / `load_binary` / `save_binary_file`
+  (see `Docs/Architecture/Serialization.md`). Buffer-returning functions report
+  the length first (`buffer = NULL`), then fill a caller-owned buffer.
 
 ## Stability rules
 
