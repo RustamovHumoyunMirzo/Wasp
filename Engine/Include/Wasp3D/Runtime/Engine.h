@@ -25,6 +25,7 @@ struct EngineConfig {
     std::string appName = "Wasp";
     std::string pluginDirectory; // empty: do not load script plugins
     std::string contentDirectory; // asset paths resolve here (empty: working directory)
+    bool asyncResourceLoading = true; // false: resources load synchronously on first use
     WaspRenderBackend renderBackend = WASP_RENDER_BACKEND_NULL;
     // Native game modules (ADR 0013): library paths (shared builds) and modules
     // linked into the executable (static builds, WASP_DECLARE_GAME_MODULE).

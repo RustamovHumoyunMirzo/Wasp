@@ -20,6 +20,7 @@
 // 0..1 projection and the flip happens here, at the API boundary.
 #include "TheForgeRenderBackend.h"
 #include "TheForgeOSShim.h"
+#include "../RenderResources.h"
 
 #include "../../Platform/DynamicLibrary.h"
 #include "../../Platform/Environment.h"
@@ -41,6 +42,7 @@
 #include <numbers>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 // TheForge's IMemory.h bans malloc/new in files that include it directly unless
@@ -54,6 +56,7 @@
 #include <Common_3/Utilities/Log/Log.h>
 #include <Common_3/Utilities/RingBuffer.h>
 #include <Common_3/Graphics/FSL/defaults.h>
+#include "../../../Shaders/FSL/Wasp.srt.h" // the mesh pass's shader resource table
 #define IMEMORY_FROM_HEADER
 #include <Common_3/Utilities/Interfaces/IMemory.h>
 
@@ -85,6 +88,9 @@ constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_COCOA;
 #define WASP_TF_SURFACE_TEXT "WASP_SURFACE_COCOA (NSView* backed by a CAMetalLayer)"
 #endif
 constexpr u32 kMaxInstancesPerFrame = 16384;
+// Textures with a GPU copy at once (one PerBatch descriptor set each). A
+// TextureHandle index beyond this draws white (logged once).
+constexpr u32 kMaxTextures = 1024;
 
 // TheForge reset requests that mean "the device is gone or changed": rebuild it.
 // TheForge reports device loss and GPU mode switches only on Windows.
@@ -332,6 +338,9 @@ private:
         RootSignatureDesc rootDesc = {};
         INIT_RS_DESC(rootDesc, "default.rootsig", "compute.rootsig");
         initRootSignature(m_renderer, &rootDesc);
+        DescriptorSetDesc textureSetDesc = SRT_SET_DESC(WaspSrt, PerBatch, kMaxTextures, 0);
+        addDescriptorSet(m_renderer, &textureSetDesc, &m_textureSet);
+        if (!m_textureSet) return {ErrorCode::Internal, "TheForge: texture descriptor set creation failed"};
 
         ShaderLoadDesc shaderDesc = {};
         shaderDesc.mVert.pFileName = "wasp_mesh.vert";
@@ -368,6 +377,9 @@ private:
             if (buffer) removeResource(buffer);
         for (GpuMesh& mesh : m_meshes) ReleaseMesh(mesh);
         for (RetiredMesh& retired : m_retired) ReleaseMesh(retired.mesh);
+        for (GpuTexture& texture : m_textures)
+            if (texture.texture) removeResource(texture.texture);
+        if (m_textureSet) removeDescriptorSet(m_renderer, m_textureSet);
         if (m_meshShader) removeShader(m_renderer, m_meshShader);
         exitRootSignature(m_renderer);
         exitResourceLoaderInterface(m_renderer);
@@ -384,6 +396,8 @@ private:
         m_meshShader = nullptr;
         m_meshes.clear(); // re-uploaded on demand after device recovery
         m_retired.clear();
+        m_textures.clear();
+        m_textureSet = nullptr;
         m_instanceBuffers = {};
         m_frameIndex = 0;
     }
@@ -450,6 +464,97 @@ private:
         return handle.index;
     }
 
+    // GPU copy of one ResourceManager texture; slot == TextureHandle::index ==
+    // its PerBatch descriptor set index.
+    struct GpuTexture {
+        Texture* texture = nullptr;
+        TextureHandle handle;
+        u32 revision = 0;
+    };
+
+    // Returns the descriptor set index for a ready texture, uploading it if needed; -1 if unusable.
+    i64 UploadTexture(TextureHandle handle, bool& uploaded) {
+        const ResourceManager& resources = m_engine->Resources();
+        const TextureAsset* asset = resources.Get(handle);
+        if (!asset || asset->mips.empty() || !m_renderer) return -1;
+        if (handle.index >= kMaxTextures) {
+            if (!m_warnedTextureLimit) WASP_LOG_WARNING("TheForge backend: more than %u textures in use; extra ones draw white", kMaxTextures);
+            m_warnedTextureLimit = true;
+            return -1;
+        }
+        if (handle.index >= m_textures.size()) m_textures.resize(handle.index + 1);
+        GpuTexture& gpu = m_textures[handle.index];
+        const u32 revision = resources.Revision(handle);
+        if (gpu.handle == handle && gpu.revision == revision && gpu.texture) return handle.index;
+        if (gpu.texture) {
+            // Replaced (reload) or slot reused: its descriptor set may be in use by frames in flight.
+            // Rare (hot reload, unload), so wait instead of keeping more sets.
+            waitQueueIdle(m_queue);
+            removeResource(gpu.texture);
+            gpu = {};
+        }
+
+        // TheForge 1.63 uploads textures below 4x4 incorrectly on D3D12 (a 1x1 white
+        // sampled as black). Widen them by pixel replication; sampling is unchanged.
+        const TextureAsset* source = asset;
+        TextureAsset widened;
+        if (asset->width < 4 || asset->height < 4) {
+            widened.width = std::max(4u, asset->width);
+            widened.height = std::max(4u, asset->height);
+            widened.srgb = asset->srgb;
+            std::vector<u8> pixels(usize(widened.width) * widened.height * 4);
+            for (u32 y = 0; y < widened.height; ++y)
+                for (u32 x = 0; x < widened.width; ++x) {
+                    const u32 sx = x * asset->width / widened.width, sy = y * asset->height / widened.height;
+                    std::memcpy(&pixels[(usize(y) * widened.width + x) * 4], &asset->mips[0][(usize(sy) * asset->width + sx) * 4], 4);
+                }
+            widened.mips.push_back(std::move(pixels));
+            source = &widened;
+        }
+
+        TextureDesc desc = {};
+        desc.mArraySize = 1;
+        desc.mDepth = 1;
+        desc.mDescriptors = DESCRIPTOR_TYPE_TEXTURE;
+        desc.mFormat = source->srgb ? TinyImageFormat_R8G8B8A8_SRGB : TinyImageFormat_R8G8B8A8_UNORM;
+        desc.mWidth = source->width;
+        desc.mHeight = source->height;
+        desc.mMipLevels = u32(source->mips.size());
+        desc.mSampleCount = SAMPLE_COUNT_1;
+        desc.mStartState = RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        desc.pName = "WaspTexture";
+        TextureLoadDesc load = {};
+        load.pDesc = &desc;
+        load.ppTexture = &gpu.texture;
+        SyncToken token = {};
+        addResource(&load, &token);
+        waitForToken(&token);
+        if (!gpu.texture) return -1;
+
+        TextureUpdateDesc update = {};
+        update.pTexture = gpu.texture;
+        update.mMipLevels = u32(source->mips.size());
+        update.mLayerCount = 1;
+        update.mCurrentState = RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        beginUpdateResource(&update);
+        for (u32 mip = 0; mip < source->mips.size(); ++mip) {
+            const TextureSubresourceUpdate sub = update.getSubresourceUpdateDesc(mip, 0);
+            const u8* src = source->mips[mip].data();
+            for (u32 row = 0; row < sub.mRowCount; ++row)
+                std::memcpy(sub.pMappedData + usize(row) * sub.mDstRowStride, src + usize(row) * sub.mSrcRowStride, sub.mSrcRowStride);
+        }
+        endUpdateResource(&update);
+
+        DescriptorData param = {};
+        param.mIndex = SRT_RES_IDX(WaspSrt, PerBatch, gBaseTexture);
+        param.ppTextures = &gpu.texture;
+        updateDescriptorSet(m_renderer, handle.index, m_textureSet, 1, &param);
+        gpu.handle = handle;
+        gpu.revision = revision;
+        uploaded = true;
+        return handle.index;
+    }
+
     struct CameraView {
         Mat4 viewProj; // reverse-Z
         Color clearColor;
@@ -459,7 +564,8 @@ private:
 
     struct Batch {
         u32 camera = 0;
-        u32 mesh = 0; // GPU mesh slot
+        u32 mesh = 0;    // GPU mesh slot
+        u32 texture = 0; // texture descriptor set index
         u32 firstInstance = 0;
         u32 instanceCount = 0;
     };
@@ -507,7 +613,7 @@ private:
     Result AddPipeline() {
         VertexLayout layout = {};
         layout.mBindingCount = 2;
-        layout.mBindings[0] = {sizeof(MeshVertex), VERTEX_BINDING_RATE_VERTEX}; // uv not read yet
+        layout.mBindings[0] = {sizeof(MeshVertex), VERTEX_BINDING_RATE_VERTEX};
         layout.mBindings[1] = {sizeof(Instance), VERTEX_BINDING_RATE_INSTANCE};
         auto attrib = [&](ShaderSemantic semantic, TinyImageFormat format, u32 binding, u32 offset) {
             VertexAttrib& a = layout.mAttribs[layout.mAttribCount];
@@ -520,6 +626,7 @@ private:
         };
         attrib(SEMANTIC_POSITION, TinyImageFormat_R32G32B32_SFLOAT, 0, offsetof(MeshVertex, position));
         attrib(SEMANTIC_NORMAL, TinyImageFormat_R32G32B32_SFLOAT, 0, offsetof(MeshVertex, normal));
+        attrib(SEMANTIC_TEXCOORD8, TinyImageFormat_R32G32_SFLOAT, 0, offsetof(MeshVertex, uv)); // same order as VSInput
         for (u32 i = 0; i < 8; ++i) // TEXCOORD0..7: mvp (4), world (3), color (1)
             attrib(static_cast<ShaderSemantic>(SEMANTIC_TEXCOORD0 + i), TinyImageFormat_R32G32B32A32_SFLOAT, 1, i * 16);
 
@@ -535,7 +642,7 @@ private:
         PipelineDesc desc = {};
         desc.mType = PIPELINE_TYPE_GRAPHICS;
         desc.pName = "WaspMesh";
-        PIPELINE_LAYOUT_DESC(desc, NULL, NULL, NULL, NULL);
+        PIPELINE_LAYOUT_DESC(desc, NULL, NULL, SRT_LAYOUT_DESC(WaspSrt, PerBatch), NULL);
         GraphicsPipelineDesc& gfx = desc.mGraphicsDesc;
         gfx.mPrimitiveTopo = PRIMITIVE_TOPO_TRI_LIST;
         gfx.mRenderTargetCount = 1;
@@ -569,7 +676,9 @@ private:
         const f32 aspect = m_height ? f32(m_width) / f32(m_height) : 1.f;
 
         m_cameras.clear();
-        for (auto& list : m_meshWorlds) list.clear();
+        for (Bucket& bucket : m_buckets) bucket.instances.clear();
+        m_bucketCount = 0;
+        m_bucketIndex.clear();
         ReleaseRetired(stats.frameIndex);
         ResourceManager& resources = m_engine->Resources();
         bool uploaded = false;
@@ -589,11 +698,15 @@ private:
                 const auto* mesh = static_cast<const MeshObjectData*>(data);
                 if (!record->active || !mesh->visible) return;
                 ++stats.visibleMeshes;
-                // Missing meshes were logged once by the ResourceManager; they draw nothing.
-                const i64 slot = UploadMesh(resources.AcquireMesh(mesh->mesh), uploaded);
-                if (slot < 0) return;
-                if (usize(slot) >= m_meshWorlds.size()) m_meshWorlds.resize(usize(slot) + 1);
-                m_meshWorlds[usize(slot)].push_back({record->world, mesh->color});
+                // Loading or failed meshes draw nothing (failures were logged once).
+                ResolvedMesh resolved;
+                if (!ResolveMeshObject(resources, *mesh, resolved)) return;
+                const i64 meshSlot = UploadMesh(resolved.mesh, uploaded);
+                if (meshSlot < 0) return;
+                i64 textureSlot = UploadTexture(resolved.texture, uploaded);
+                if (textureSlot < 0) textureSlot = UploadTexture(resources.Request<TextureAsset>({}), uploaded);
+                if (textureSlot < 0) return;
+                BucketFor(u32(meshSlot), u32(textureSlot)).instances.push_back({record->world, resolved.color});
             });
             for (u32 i = 0; i < types.Count(); ++i) {
                 const TypeInfo& type = *types.At(i);
@@ -615,9 +728,10 @@ private:
         u32 written = 0;
         bool warned = false;
         for (u32 c = 0; c < m_cameras.size(); ++c) {
-            for (u32 p = 0; p < m_meshWorlds.size(); ++p) {
-                Batch batch{c, p, written, 0};
-                for (const MeshInstance& mesh : m_meshWorlds[p]) {
+            for (u32 p = 0; p < m_bucketCount; ++p) {
+                const Bucket& bucket = m_buckets[p];
+                Batch batch{c, bucket.mesh, bucket.texture, written, 0};
+                for (const MeshInstance& mesh : bucket.instances) {
                     if (written == kMaxInstancesPerFrame) {
                         if (!warned) WASP_LOG_WARNING("TheForge backend: more than %u mesh instances this frame; rest skipped", kMaxInstancesPerFrame);
                         warned = true;
@@ -684,8 +798,13 @@ private:
             cmdSetScissor(cmd, 0, 0, target->mWidth, target->mHeight);
 
             if (batch < m_batches.size() && m_batches[batch].camera == pass) cmdBindPipeline(cmd, m_meshPipeline);
+            u32 boundTexture = ~0u;
             for (; batch < m_batches.size() && m_batches[batch].camera == pass; ++batch) {
                 const Batch& b = m_batches[batch];
+                if (b.texture != boundTexture) {
+                    cmdBindDescriptorSet(cmd, b.texture, m_textureSet);
+                    boundTexture = b.texture;
+                }
                 const GpuMesh& mesh = m_meshes[b.mesh];
                 Buffer* streams[2] = {mesh.vertexBuffer, instances};
                 const u32 strides[2] = {sizeof(MeshVertex), sizeof(Instance)};
@@ -744,6 +863,9 @@ private:
     Shader* m_meshShader = nullptr;
     std::vector<GpuMesh> m_meshes;       // indexed by MeshHandle::index
     std::vector<RetiredMesh> m_retired;
+    std::vector<GpuTexture> m_textures;     // indexed by TextureHandle::index
+    DescriptorSet* m_textureSet = nullptr;  // kMaxTextures PerBatch sets
+    bool m_warnedTextureLimit = false;
     std::array<Buffer*, kFramesInFlight> m_instanceBuffers{};
     u32 m_frameIndex = 0;
 
@@ -759,7 +881,26 @@ private:
 
     // per-frame scratch, kept to avoid reallocations
     std::vector<CameraView> m_cameras;
-    std::vector<std::vector<MeshInstance>> m_meshWorlds; // per GPU mesh slot
+    // (mesh, texture) buckets for this frame; vectors keep their capacity across frames.
+    struct Bucket {
+        u32 mesh = 0;
+        u32 texture = 0;
+        std::vector<MeshInstance> instances;
+    };
+    Bucket& BucketFor(u32 mesh, u32 texture) {
+        const u64 key = (u64(mesh) << 32) | texture;
+        auto [it, added] = m_bucketIndex.emplace(key, m_bucketCount);
+        if (added) {
+            if (m_bucketCount == m_buckets.size()) m_buckets.emplace_back();
+            m_buckets[m_bucketCount].mesh = mesh;
+            m_buckets[m_bucketCount].texture = texture;
+            ++m_bucketCount;
+        }
+        return m_buckets[it->second];
+    }
+    std::vector<Bucket> m_buckets;
+    u32 m_bucketCount = 0;
+    std::unordered_map<u64, u32> m_bucketIndex;
     std::vector<Batch> m_batches;
 
     RenderStats m_stats;

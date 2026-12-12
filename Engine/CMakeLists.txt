@@ -25,8 +25,10 @@ set(WASP3D_SOURCES
     Source/Render/Null/NullRenderBackend.cpp
     Source/Render/RenderBackendFactory.cpp
     Source/Resources/BuiltinMeshes.cpp
+    Source/Resources/MaterialLoader.cpp
     Source/Resources/ObjLoader.cpp
     Source/Resources/ResourceManager.cpp
+    Source/Resources/TextureLoader.cpp
     Source/Runtime/Engine.cpp
     Source/Runtime/GameModules.cpp
     Source/Scene/ObjectRef.cpp
@@ -67,7 +69,8 @@ if(WASP_WITH_THEFORGE)
     # <build>/assets for the APK (Android).
     wasp_add_fsl_shaders(Wasp3D LIST "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/shaders.list"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.vert.fsl"
-                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.frag.fsl")
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.frag.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Wasp.srt.h")
     wasp_copy_theforge_runtime(Wasp3D)
 endif()
 

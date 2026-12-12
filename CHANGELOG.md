@@ -5,6 +5,13 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- Asynchronous resource loading, textures and materials (ADR 0015): generic
+  `ResourceManager` (`Request`/`Load`/`Reload`/`Unload` for meshes, textures,
+  materials; background loader thread, `Update` in `Engine::Tick`,
+  `WaitForAll`, `PendingCount`, `EngineConfig::asyncResourceLoading`); TGA
+  decoder with mip generation; built-in textures; `.wmat` material files.
+  Textured, material-colored rendering in the TheForge backend. C ABI
+  `wasp_resources_set_async_loading`/`pending_count`/`wait_all`.
 - Scene text format `.wscene` (ADR 0011, `Docs/Architecture/Serialization.md`):
   reflection-driven save/load of objects, hierarchy, behaviors and object
   references; all-or-nothing loading with line-numbered errors; loading under a
@@ -66,6 +73,8 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
   `WASP_BUILD_SHARED` (static Wasp3D + plugins), `WASP_SCRIPT_PLUGIN_ENTRY` macro,
   `ios-xcode` and `android-arm64` presets, ADR 0005, platform matrix docs.
 ### Changed
+- `MeshObject::material` is used: material color multiplies the object color.
+  `HelloWaspWindow` shows a striped TGA pyramid and a checker ground.
 - TheForge backend draws any mesh resource (uploaded on first use, re-uploaded
   on reload, deferred release), 32-bit indices, 32-byte vertices with UVs.
   `HelloWaspWindow` renders an OBJ pyramid from its `Content/` folder.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 #include "NullRenderBackend.h"
+#include "../RenderResources.h"
 
 #include <Wasp3D/Objects/BuiltinTypes.h>
 #include <Wasp3D/Runtime/Engine.h>
@@ -28,8 +29,9 @@ void NullRenderBackend::RenderFrame(std::span<Scene* const> scenes) {
             const auto* mesh = static_cast<MeshObjectData*>(data);
             if (!scene->Record(id)->active || !mesh->visible) return;
             ++stats.visibleMeshes;
-            // Resolve like a real backend, so headless runs load (and report bad) mesh paths too.
-            (void)m_engine->Resources().AcquireMesh(mesh->mesh);
+            // Resolve like a real backend, so headless runs load (and report bad) asset paths too.
+            ResolvedMesh resolved;
+            (void)ResolveMeshObject(m_engine->Resources(), *mesh, resolved);
         });
         for (u32 i = 0; i < types.Count(); ++i) {
             const TypeInfo& type = *types.At(i);

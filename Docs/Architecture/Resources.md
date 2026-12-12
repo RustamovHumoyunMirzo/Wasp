@@ -1,45 +1,74 @@
 # Resources
 
-`Engine::Resources()` (`<Wasp3D/Resources/ResourceManager.h>`,
-[ADR 0014](../Decisions/0014-resource-manager.md)) turns the asset paths stored
-in object fields into loaded data.
+`Engine::Resources()` (`<Wasp3D/Resources/ResourceManager.h>`; ADRs
+[0014](../Decisions/0014-resource-manager.md) and
+[0015](../Decisions/0015-async-loading-textures-materials.md)) turns the asset
+paths stored in object fields into loaded data.
 
 ## Paths
 
-| Path | Meaning |
-|---|---|
-| `builtin:cube`, `builtin:plane`, `builtin:sphere` | engine meshes (unit size); an empty `mesh` means `builtin:cube` |
-| `Meshes/crate.obj` | file under the content directory (`EngineConfig::contentDirectory`, `wasp_resources_set_content_directory`) |
+| Kind | Built-ins (empty path = first) | Files |
+|---|---|---|
+| Mesh (`MeshObject::mesh`) | `builtin:cube`, `builtin:plane`, `builtin:sphere` | `.obj` |
+| Material (`MeshObject::material`) | `builtin:default` (white, no texture) | `.wmat` |
+| Texture (from materials) | `builtin:white`, `builtin:black`, `builtin:checker` | `.tga` |
 
-Paths are normalized (`\` to `/`, `.` segments removed). Absolute paths, drive
-letters and `..` above the content directory are refused (`INVALID_ARGUMENT`).
+File paths are relative to the content directory (`EngineConfig::contentDirectory`,
+`wasp_resources_set_content_directory`). They are normalized (`\` to `/`, `.`
+segments removed). Absolute paths, drive letters and `..` above the content
+directory are refused (`INVALID_ARGUMENT`).
 
-## Meshes
+## Loading
 
-- Formats: Wavefront OBJ: `v`, `vt`, `vn`, `f` (polygons are fan-triangulated,
-  negative indices allowed). Faces without normals get flat normals; v is
-  flipped to top-down UVs. Other statements are ignored.
-- Data: `MeshAsset` with `MeshVertex {position, normal, uv}`, `u32` indices
-  (counter-clockwise front faces) and bounds.
-- `LoadMesh(path, handle)` returns a `Result`. `AcquireMesh(path)` is for
-  per-frame use: on failure it logs once and returns an invalid handle.
-  Renderers skip meshes that fail.
-- `Reload(path)` re-reads the file. The handle stays the same, `Revision()`
-  increments, and renderers re-upload on the next frame. On failure the old
-  data stays. `Unload(handle)` invalidates every copy of the handle.
+- `Request<A>(path)` returns a handle at once. A background thread loads the
+  data, and `Update()` (run by `Engine::Tick`) publishes it: `State()` goes from
+  `Loading` to `Ready` or `Failed`, and `Get()` returns the data once it is ready.
+- `Load<A>(path, handle)` loads synchronously and returns a `Result` (it
+  waits if the same path is already loading in the background).
+- Each path loads once per kind. Failures are logged once and remembered until
+  `Reload`.
+- `Reload(path)` re-reads every kind loaded under that path. Handles stay the
+  same, `Revision()` increments, and renderers re-upload on the next frame. On
+  failure the old data stays.
+- `Unload(handle)` invalidates every copy of the handle. A background result
+  for an unloaded slot is discarded.
+- `EngineConfig::asyncResourceLoading = false` (or `SetAsyncLoading(false)`)
+  makes requests synchronous. `WaitForAll()` / `PendingCount()` are for loading screens.
+- The engine's log sink may be called from the loader thread (calls are serialized).
+
+## Formats
+
+- **OBJ**: `v`, `vt`, `vn`, `f` (polygons fan-triangulated, negative indices
+  allowed). Faces without normals get flat normals; v is flipped to top-down
+  UVs. Other statements are ignored. Data: `MeshAsset` (`MeshVertex {position,
+  normal, uv}`, `u32` indices, counter-clockwise front faces, bounds).
+- **TGA**: true-color 24/32-bit and 8-bit grayscale, uncompressed or RLE, any
+  origin. Data: `TextureAsset` (RGBA8, sRGB by default, a full box-filtered mip chain).
+- **Material** (`.wmat`):
+
+  ```
+  wasp-material 1
+  baseColor 1 0.8 0.6 1          # multiplies the object's color and the texture
+  baseTexture "Textures/a.tga"   # or "builtin:checker"; absent: white
+  ```
+
+  `#` starts a comment, and unknown keys are skipped with a warning.
 
 C ABI: `wasp_resources_set_content_directory`, `wasp_resources_mesh_info`,
-`wasp_resources_reload`.
+`wasp_resources_reload`, `wasp_resources_set_async_loading`,
+`wasp_resources_pending_count`, `wasp_resources_wait_all`.
 
 ## Renderer contract
 
-A backend keys its GPU copy by `MeshHandle::index`, and re-uploads when the
-handle's generation or revision changes. It frees an old copy only after every
-frame in flight that could use it has finished. On device loss it drops
-everything and re-uploads on demand. The Null backend resolves paths too, so
-headless runs report bad paths.
+Backends call `ResolveMeshObject` (`Source/Render/RenderResources.h`). It gives
+the mesh, a ready texture and the final color, or false while the mesh is not
+ready. A backend keys GPU copies by handle index and re-uploads when the
+generation or revision changes. Old meshes are released after the frames in
+flight that use them; replacing a texture waits for the GPU. On device loss
+everything re-uploads on demand. The Null backend resolves the same paths, so
+headless runs report bad ones.
 
 ## Next
 
-Asynchronous loading, textures and materials, audio clips, fonts; asset
-import and cooking (binary meshes), glTF.
+Audio clips and fonts; PNG/JPEG (decoder dependency decision); materials as
+reflected, inspectable objects; asset import and cooking; glTF.

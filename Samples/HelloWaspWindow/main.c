@@ -161,7 +161,11 @@ int main(int argc, char** argv) {
         wasp_engine_destroy(g_engine);
         return 1;
     }
-    pyramid = AddMesh(scene, "Pyramid", "Meshes/pyramid.obj", WASP_NULL_OBJECT, 0.f, -0.5f, 1.8f, 0.85f, 0.3f, 0.3f);
+    pyramid = AddMesh(scene, "Pyramid", "Meshes/pyramid.obj", WASP_NULL_OBJECT, 0.f, -0.5f, 1.8f, 1.f, 1.f, 1.f);
+    /* Materials (.wmat) pick a texture: a TGA file, or a built-in one. They load in
+     * the background; until then objects draw untextured. */
+    SetString(scene, pyramid, "material", "Materials/pyramid.wmat");
+    SetString(scene, ground, "material", "Materials/ground.wmat");
 
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&last);

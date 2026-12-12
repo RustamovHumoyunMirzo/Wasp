@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 //
-// Forward mesh pass. Binding 0: per-vertex position/normal. Binding 1: per-instance
+// Forward mesh pass. Binding 0: per-vertex position/normal/uv. Binding 1: per-instance
 // data written by the CPU each frame (clip transform columns, world 3x3 columns,
 // color), so the pass needs no descriptors.
 
@@ -9,6 +9,7 @@ STRUCT(VSInput)
 {
     DATA(float3, Position, POSITION);
     DATA(float3, Normal, NORMAL);
+    DATA(float2, Uv, TEXCOORD8); // order matters: Vulkan binds attributes by location
     DATA(float4, Mvp0, TEXCOORD0);
     DATA(float4, Mvp1, TEXCOORD1);
     DATA(float4, Mvp2, TEXCOORD2);
@@ -23,6 +24,7 @@ STRUCT(VSOutput)
 {
     DATA(float4, Position, SV_Position);
     DATA(float4, Color, COLOR);
+    DATA(float2, Uv, TEXCOORD0);
 };
 
 ROOT_SIGNATURE(DefaultRootSignature)
@@ -37,5 +39,6 @@ VSOutput VS_MAIN(VSInput In)
     float3 lightDir = normalize(float3(0.4f, 1.0f, 0.3f));
     float  diffuse = max(dot(normal, lightDir), 0.0f);
     Out.Color = float4(In.Color.rgb * (0.25f + 0.75f * diffuse), In.Color.a);
+    Out.Uv = In.Uv;
     RETURN(Out);
 }

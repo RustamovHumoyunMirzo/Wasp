@@ -149,7 +149,8 @@ typedef struct WaspEngineDesc {
     const char* appName;         /* optional                                                    */
     const char* pluginDirectory; /* folder scanned for WaspScript* plugins; NULL = do not load  */
     WaspRenderBackend renderBackend;
-    WaspLogCallback logCallback; /* optional; default prints to stdout/stderr                  */
+    WaspLogCallback logCallback; /* optional; default prints to stdout/stderr. May be called
+                                    from the resource loader thread (calls are serialized). */
     void* logUserData;
 } WaspEngineDesc;
 
@@ -236,9 +237,18 @@ WASP_C_API WaspResult wasp_resources_set_content_directory(WaspEngine* engine, c
  * A path that failed once keeps failing until wasp_resources_reload. */
 WASP_C_API WaspResult wasp_resources_mesh_info(WaspEngine* engine, const char* path, uint32_t* outVertexCount,
                                                uint32_t* outIndexCount);
-/* Re-reads a mesh from disk (hot reload); renderers pick up the new data on the
+/* Re-reads a resource (any kind loaded under 'path': mesh, texture .tga,
+ * material .wmat) from disk (hot reload); renderers pick up the new data on the
  * next frame. On failure the previous data stays in use. */
 WASP_C_API WaspResult wasp_resources_reload(WaspEngine* engine, const char* path);
+/* Resources the renderer needs load on a background thread by default and appear
+ * when ready (wasp_engine_tick publishes them). Non-zero 'enabled' keeps that;
+ * zero loads synchronously on first use. */
+WASP_C_API WaspResult wasp_resources_set_async_loading(WaspEngine* engine, int32_t enabled);
+/* Loads still in progress: a host can show a loading screen until this is 0. */
+WASP_C_API uint32_t wasp_resources_pending_count(const WaspEngine* engine);
+/* Blocks until every pending load has finished, and publishes the results. */
+WASP_C_API void wasp_resources_wait_all(WaspEngine* engine);
 
 /* ------------------------------------------------------------------------- */
 /* Scenes and objects                                                        */

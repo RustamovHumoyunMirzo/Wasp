@@ -5,11 +5,18 @@
 #include <Wasp3D/Core/Log.h>
 
 #include "BuiltinMeshes.h"
+#include "MaterialLoader.h"
 #include "ObjLoader.h"
 #include "Platform/FileSystem.h"
+#include "TextureLoader.h"
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
 #include <limits>
+#include <mutex>
+#include <thread>
+#include <utility>
 
 namespace wasp {
 
@@ -30,8 +37,11 @@ void MeshAsset::ComputeBounds() {
 }
 
 namespace {
+
 constexpr std::string_view kBuiltinPrefix = "builtin:";
-constexpr std::string_view kDefaultMesh = "builtin:cube";
+constexpr const char* kKindNames[] = {"mesh", "texture", "material"};
+constexpr const char* kKindTitles[] = {"Mesh", "Texture", "Material"};
+constexpr std::string_view kDefaults[] = {"builtin:cube", "builtin:white", "builtin:default"};
 
 bool EndsWithNoCase(std::string_view s, std::string_view suffix) {
     if (s.size() < suffix.size()) return false;
@@ -42,16 +52,203 @@ bool EndsWithNoCase(std::string_view s, std::string_view suffix) {
     }
     return true;
 }
+
+// Outcome of one load; built on any thread, installed on the engine thread.
+struct LoadOutput {
+    std::shared_ptr<void> data;
+    ErrorCode code = ErrorCode::Ok;
+    std::string error;
+};
+
+template <class A>
+LoadOutput Finish(std::shared_ptr<A> asset, Result r, const std::string& error) {
+    LoadOutput out;
+    if (r.IsOk()) out.data = std::move(asset);
+    else {
+        out.code = r.Code();
+        out.error = error.empty() ? std::string(r.Message()) : error;
+    }
+    return out;
+}
+
+LoadOutput Fail(ErrorCode code, std::string message) {
+    LoadOutput out;
+    out.code = code;
+    out.error = std::move(message);
+    return out;
+}
+
+// Pure: reads and decodes. Safe on the loader thread (touches no shared state).
+LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::string& fullPath) {
+    if (path.starts_with(kBuiltinPrefix)) {
+        bool ok = false;
+        std::shared_ptr<void> data;
+        switch (kind) {
+        case ResourceKind::Mesh: {
+            auto a = std::make_shared<MeshAsset>();
+            ok = MakeBuiltinMesh(path, *a);
+            data = a;
+            break;
+        }
+        case ResourceKind::Texture: {
+            auto a = std::make_shared<TextureAsset>();
+            ok = MakeBuiltinTexture(path, *a);
+            data = a;
+            break;
+        }
+        case ResourceKind::Material: {
+            auto a = std::make_shared<MaterialAsset>();
+            ok = MakeBuiltinMaterial(path, *a);
+            data = a;
+            break;
+        }
+        case ResourceKind::Count: break;
+        }
+        if (!ok) return Fail(ErrorCode::NotFound, "unknown built-in " + std::string(kKindNames[usize(kind)]) + " '" + path + "'");
+        LoadOutput out;
+        out.data = std::move(data);
+        return out;
+    }
+
+    static constexpr std::string_view kExtensions[] = {".obj", ".tga", ".wmat"};
+    if (!EndsWithNoCase(path, kExtensions[usize(kind)]))
+        return Fail(ErrorCode::NotSupported, "'" + path + "': unsupported " + kKindNames[usize(kind)] + " format (supported: " +
+                                                 std::string(kExtensions[usize(kind)]) + ")");
+    std::string bytes;
+    if (Result r = ReadFile(fullPath.c_str(), bytes); !r.IsOk()) return Fail(r.Code(), "'" + fullPath + "': " + r.Message());
+
+    std::string error;
+    switch (kind) {
+    case ResourceKind::Mesh: {
+        auto a = std::make_shared<MeshAsset>();
+        const Result r = ParseObj(bytes, *a, error);
+        if (!r.IsOk()) error = "'" + path + "': " + error;
+        return Finish(std::move(a), r, error);
+    }
+    case ResourceKind::Texture: {
+        auto a = std::make_shared<TextureAsset>();
+        const Result r = ParseTga(bytes, *a, error);
+        if (!r.IsOk()) error = "'" + path + "': " + error;
+        return Finish(std::move(a), r, error);
+    }
+    case ResourceKind::Material: {
+        auto a = std::make_shared<MaterialAsset>();
+        const Result r = ParseMaterial(bytes, *a, error);
+        if (!r.IsOk()) error = "'" + path + "': " + error;
+        return Finish(std::move(a), r, error);
+    }
+    case ResourceKind::Count: break;
+    }
+    return Fail(ErrorCode::Internal, "bad resource kind");
+}
+
 } // namespace
 
-ResourceManager::ResourceManager() = default;
-ResourceManager::~ResourceManager() = default;
+struct ResourceManager::Slot {
+    std::shared_ptr<void> data;
+    std::string path;
+    u32 generation = 1;
+    u32 revision = 0;
+    LoadState state = LoadState::None;
+    u64 ticket = 0; // load in flight; results for other tickets are stale
+};
+
+struct ResourceManager::Pool {
+    std::vector<Slot> slots;
+    std::vector<u32> free;
+    std::unordered_map<std::string, u32> byPath;
+};
+
+// One background thread, FIFO. Jobs carry everything they need (no shared state).
+struct ResourceManager::Loader {
+    struct Job {
+        ResourceKind kind;
+        u32 index;
+        u32 generation;
+        u64 ticket;
+        std::string path, fullPath;
+    };
+    struct Done {
+        Job job;
+        LoadOutput output;
+    };
+
+    std::mutex mutex;
+    std::condition_variable wake, idle;
+    std::deque<Job> jobs;
+    std::vector<Done> done;
+    usize busy = 0; // jobs taken but not finished
+    bool stop = false;
+    std::thread thread;
+
+    Loader() : thread([this] { Run(); }) {}
+    ~Loader() {
+        {
+            std::lock_guard lock(mutex);
+            stop = true;
+        }
+        wake.notify_all();
+        thread.join();
+    }
+
+    void Push(Job job) {
+        {
+            std::lock_guard lock(mutex);
+            jobs.push_back(std::move(job));
+        }
+        wake.notify_one();
+    }
+
+    void Run() {
+        std::unique_lock lock(mutex);
+        for (;;) {
+            wake.wait(lock, [&] { return stop || !jobs.empty(); });
+            if (stop) return;
+            Job job = std::move(jobs.front());
+            jobs.pop_front();
+            ++busy;
+            lock.unlock();
+            LoadOutput output = LoadAsset(job.kind, job.path, job.fullPath);
+            lock.lock();
+            done.push_back({std::move(job), std::move(output)});
+            --busy;
+            if (jobs.empty() && busy == 0) idle.notify_all();
+        }
+    }
+
+    void WaitIdle() {
+        std::unique_lock lock(mutex);
+        idle.wait(lock, [&] { return jobs.empty() && busy == 0; });
+    }
+
+    std::vector<Done> Take() {
+        std::lock_guard lock(mutex);
+        return std::exchange(done, {});
+    }
+
+    usize Pending() {
+        std::lock_guard lock(mutex);
+        return jobs.size() + busy + done.size();
+    }
+};
+
+ResourceManager::ResourceManager() : m_pools(new Pool[usize(ResourceKind::Count)]) {}
+ResourceManager::~ResourceManager() { m_loader.reset(); } // joins before the pools go
+
+ResourceManager::Pool& ResourceManager::PoolOf(ResourceKind kind) { return m_pools[usize(kind)]; }
+const ResourceManager::Pool& ResourceManager::PoolOf(ResourceKind kind) const { return m_pools[usize(kind)]; }
+
+const ResourceManager::Slot* ResourceManager::Find(ResourceKind kind, RawHandle h) const {
+    const Pool& pool = PoolOf(kind);
+    if (h.generation == 0 || h.index >= pool.slots.size()) return nullptr;
+    const Slot& slot = pool.slots[h.index];
+    return slot.generation == h.generation && slot.state != LoadState::None ? &slot : nullptr;
+}
 
 void ResourceManager::SetContentDirectory(std::string_view utf8Directory) {
     m_contentDirectory.assign(utf8Directory);
     std::replace(m_contentDirectory.begin(), m_contentDirectory.end(), '\\', '/');
     if (!m_contentDirectory.empty() && m_contentDirectory.back() != '/') m_contentDirectory.push_back('/');
-    m_failed.clear(); // a new directory may contain what was missing
 }
 
 bool ResourceManager::NormalizePath(std::string_view path, std::string& out) {
@@ -83,113 +280,156 @@ bool ResourceManager::NormalizePath(std::string_view path, std::string& out) {
     return true;
 }
 
-Result ResourceManager::LoadInto(const std::string& path, MeshAsset& out) {
-    std::string& error = m_error;
-    if (path.starts_with(kBuiltinPrefix)) {
-        if (MakeBuiltinMesh(path, out)) return Result::Ok();
-        error = "unknown built-in mesh '" + path + "' (builtin:cube, builtin:plane, builtin:sphere)";
-        return {ErrorCode::NotFound, error.c_str()};
-    }
-    if (!EndsWithNoCase(path, ".obj")) {
-        error = "'" + path + "': unsupported mesh format (supported: .obj)";
-        return {ErrorCode::NotSupported, error.c_str()};
-    }
-    std::string text;
-    const std::string full = m_contentDirectory + path;
-    if (Result r = ReadFile(full.c_str(), text); !r.IsOk()) {
-        error = "'" + full + "': " + r.Message();
-        return {r.Code(), error.c_str()};
-    }
-    std::string parseError;
-    if (Result r = ParseObj(text, out, parseError); !r.IsOk()) {
-        error = "'" + path + "': " + parseError;
-        return {r.Code(), error.c_str()};
-    }
-    return Result::Ok();
-}
-
-Result ResourceManager::LoadMesh(std::string_view rawPath, MeshHandle& out) {
-    out = {};
+ResourceManager::RawHandle ResourceManager::RequestRaw(ResourceKind kind, std::string_view rawPath, bool wait, Result* result) {
+    if (result) *result = Result::Ok();
     std::string path;
-    if (!NormalizePath(rawPath.empty() ? kDefaultMesh : rawPath, path)) {
-        m_error = "mesh path '" + std::string(rawPath) + "' must be relative to the content directory (no drive, no leading '/', no '..' above it)";
-        return {ErrorCode::InvalidArgument, m_error.c_str()};
+    if (!NormalizePath(rawPath.empty() ? kDefaults[usize(kind)] : rawPath, path)) {
+        m_error = std::string(kKindNames[usize(kind)]) + " path '" + std::string(rawPath) +
+                  "' must be relative to the content directory (no drive, no leading '/', no '..' above it)";
+        if (result) *result = {ErrorCode::InvalidArgument, m_error.c_str()};
+        return {};
     }
-    if (auto it = m_meshByPath.find(path); it != m_meshByPath.end()) {
-        out = {it->second, m_meshes[it->second].generation};
-        return Result::Ok();
-    }
-    if (auto it = m_failed.find(path); it != m_failed.end()) {
-        m_error = it->second;
-        return {ErrorCode::NotFound, m_error.c_str()};
-    }
-
-    auto mesh = std::make_unique<MeshAsset>();
-    if (Result r = LoadInto(path, *mesh); !r.IsOk()) {
-        WASP_LOG_ERROR("Mesh not loaded: %s", r.Message());
-        m_failed.emplace(path, m_error);
-        return r;
-    }
+    Pool& pool = PoolOf(kind);
     u32 index;
-    if (!m_freeMeshes.empty()) {
-        index = m_freeMeshes.back();
-        m_freeMeshes.pop_back();
+    if (auto it = pool.byPath.find(path); it != pool.byPath.end()) {
+        index = it->second;
     } else {
-        index = u32(m_meshes.size());
-        m_meshes.emplace_back();
+        if (!pool.free.empty()) {
+            index = pool.free.back();
+            pool.free.pop_back();
+        } else {
+            index = u32(pool.slots.size());
+            pool.slots.emplace_back();
+        }
+        Slot& slot = pool.slots[index];
+        slot.path = path;
+        slot.state = LoadState::Loading;
+        slot.ticket = m_nextTicket++;
+        pool.byPath.emplace(path, index);
+        if (m_async && !wait) {
+            if (!m_loader) m_loader = std::make_unique<Loader>();
+            m_loader->Push({kind, index, slot.generation, slot.ticket, path, m_contentDirectory + path});
+        } else {
+            LoadOutput output = LoadAsset(kind, path, m_contentDirectory + path);
+            Slot& s = pool.slots[index];
+            if (output.data) {
+                s.data = std::move(output.data);
+                s.state = LoadState::Ready;
+                ++s.revision;
+            } else {
+                s.state = LoadState::Failed;
+                m_error = std::move(output.error);
+                WASP_LOG_ERROR("%s not loaded: %s", kKindTitles[usize(kind)], m_error.c_str());
+                if (result) *result = {output.code, m_error.c_str()};
+            }
+            s.ticket = 0;
+        }
     }
-    Slot& slot = m_meshes[index];
-    slot.mesh = std::move(mesh);
-    slot.path = path;
-    slot.revision = 1;
-    m_meshByPath.emplace(path, index);
-    out = {index, slot.generation};
-    return Result::Ok();
+    Slot& slot = pool.slots[index];
+    if (wait && slot.state == LoadState::Loading) {
+        WaitForAll();
+    }
+    const Slot& s = pool.slots[index];
+    if (result && result->IsOk() && s.state == LoadState::Failed) {
+        m_error = "'" + path + "' failed to load earlier (see log); call Reload to retry";
+        *result = {ErrorCode::NotFound, m_error.c_str()};
+    }
+    return {index, slot.generation};
 }
 
-MeshHandle ResourceManager::AcquireMesh(std::string_view path) {
-    MeshHandle handle;
-    (void)LoadMesh(path, handle); // failures are logged once and cached
-    return handle;
+void ResourceManager::Update() {
+    if (!m_loader) return;
+    for (Loader::Done& done : m_loader->Take()) {
+        Pool& pool = PoolOf(done.job.kind);
+        if (done.job.index >= pool.slots.size()) continue;
+        Slot& slot = pool.slots[done.job.index];
+        if (slot.generation != done.job.generation || slot.ticket != done.job.ticket) continue; // unloaded or superseded
+        slot.ticket = 0;
+        if (done.output.data) {
+            slot.data = std::move(done.output.data);
+            slot.state = LoadState::Ready;
+            ++slot.revision;
+        } else {
+            slot.state = LoadState::Failed;
+            WASP_LOG_ERROR("%s not loaded: %s", kKindTitles[usize(done.job.kind)], done.output.error.c_str());
+        }
+    }
 }
 
-const MeshAsset* ResourceManager::Get(MeshHandle handle) const {
-    if (!handle.IsValid() || handle.index >= m_meshes.size()) return nullptr;
-    const Slot& slot = m_meshes[handle.index];
-    return slot.generation == handle.generation ? slot.mesh.get() : nullptr;
+void ResourceManager::WaitForAll() {
+    if (!m_loader) return;
+    m_loader->WaitIdle();
+    Update();
 }
 
-u32 ResourceManager::Revision(MeshHandle handle) const { return IsAlive(handle) ? m_meshes[handle.index].revision : 0; }
+u32 ResourceManager::PendingCount() const { return m_loader ? u32(m_loader->Pending()) : 0; }
+
+const void* ResourceManager::GetRaw(ResourceKind kind, RawHandle h) const {
+    const Slot* slot = Find(kind, h);
+    return slot && slot->state == LoadState::Ready ? slot->data.get() : nullptr;
+}
+
+LoadState ResourceManager::StateRaw(ResourceKind kind, RawHandle h) const {
+    const Slot* slot = Find(kind, h);
+    return slot ? slot->state : LoadState::None;
+}
+
+u32 ResourceManager::RevisionRaw(ResourceKind kind, RawHandle h) const {
+    const Slot* slot = Find(kind, h);
+    return slot ? slot->revision : 0;
+}
+
+void ResourceManager::UnloadRaw(ResourceKind kind, RawHandle h) {
+    if (!Find(kind, h)) return;
+    Pool& pool = PoolOf(kind);
+    Slot& slot = pool.slots[h.index];
+    pool.byPath.erase(slot.path);
+    const u32 generation = slot.generation + 1 == 0 ? 1 : slot.generation + 1;
+    slot = {};
+    slot.generation = generation; // a pending load for the old generation is discarded in Update
+    pool.free.push_back(h.index);
+}
+
+u32 ResourceManager::CountRaw(ResourceKind kind) const {
+    u32 count = 0;
+    for (const Slot& slot : PoolOf(kind).slots)
+        if (slot.state == LoadState::Ready) ++count;
+    return count;
+}
 
 Result ResourceManager::Reload(std::string_view rawPath) {
     std::string path;
-    if (!NormalizePath(rawPath.empty() ? kDefaultMesh : rawPath, path)) return {ErrorCode::InvalidArgument, "invalid mesh path"};
-    m_failed.erase(path);
-    auto it = m_meshByPath.find(path);
-    if (it == m_meshByPath.end()) {
-        MeshHandle unused;
-        return LoadMesh(path, unused); // was failed or never loaded
+    if (!NormalizePath(rawPath, path)) {
+        m_error = "invalid resource path '" + std::string(rawPath) + "'";
+        return {ErrorCode::InvalidArgument, m_error.c_str()};
     }
-    auto mesh = std::make_unique<MeshAsset>();
-    WASP_TRY(LoadInto(path, *mesh)); // on failure the old data stays
-    Slot& slot = m_meshes[it->second];
-    slot.mesh = std::move(mesh);
-    ++slot.revision;
-    WASP_LOG_INFO("Mesh reloaded: %s", path.c_str());
-    return Result::Ok();
+    bool found = false;
+    Result result;
+    for (usize k = 0; k < usize(ResourceKind::Count); ++k) {
+        const auto kind = ResourceKind(k);
+        Pool& pool = PoolOf(kind);
+        auto it = pool.byPath.find(path);
+        if (it == pool.byPath.end()) continue;
+        found = true;
+        LoadOutput output = LoadAsset(kind, path, m_contentDirectory + path);
+        Slot& slot = pool.slots[it->second];
+        slot.ticket = 0; // a background load still running is now stale
+        if (output.data) {
+            slot.data = std::move(output.data);
+            slot.state = LoadState::Ready;
+            ++slot.revision;
+            WASP_LOG_INFO("Reloaded %s '%s'", kKindNames[k], path.c_str());
+        } else {
+            if (!slot.data) slot.state = LoadState::Failed; // otherwise the old data stays in use
+            m_error = std::move(output.error);
+            result = {output.code, m_error.c_str()};
+        }
+    }
+    if (!found) {
+        m_error = "'" + path + "' is not loaded";
+        return {ErrorCode::NotFound, m_error.c_str()};
+    }
+    return result;
 }
-
-void ResourceManager::Unload(MeshHandle handle) {
-    if (!IsAlive(handle)) return;
-    Slot& slot = m_meshes[handle.index];
-    m_meshByPath.erase(slot.path);
-    slot.mesh.reset();
-    slot.path.clear();
-    slot.revision = 0;
-    if (++slot.generation == 0) slot.generation = 1;
-    m_freeMeshes.push_back(handle.index);
-}
-
-u32 ResourceManager::MeshCount() const { return u32(m_meshByPath.size()); }
 
 } // namespace wasp

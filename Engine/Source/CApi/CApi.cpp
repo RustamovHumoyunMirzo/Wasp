@@ -142,6 +142,18 @@ WaspResult wasp_resources_reload(WaspEngine* engine, const char* path) {
     return Report(FromC(engine)->Resources().Reload(path));
 }
 
+WaspResult wasp_resources_set_async_loading(WaspEngine* engine, int32_t enabled) {
+    WASP_CHECK_ARG(engine);
+    FromC(engine)->Resources().SetAsyncLoading(enabled != 0);
+    return WASP_OK;
+}
+
+uint32_t wasp_resources_pending_count(const WaspEngine* engine) { return engine ? FromC(engine)->Resources().PendingCount() : 0; }
+
+void wasp_resources_wait_all(WaspEngine* engine) {
+    if (engine) FromC(engine)->Resources().WaitForAll();
+}
+
 WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* outStats) {
     WASP_CHECK_ARG(engine && outStats);
     const RenderStats& s = FromC(const_cast<WaspEngine*>(engine))->Renderer().Stats();

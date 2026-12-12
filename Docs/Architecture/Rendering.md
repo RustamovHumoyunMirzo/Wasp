@@ -122,9 +122,13 @@ Per frame, straight from the typed pools (TBA, no component lookups):
 2. Every active `MeshObject` with `visible`, grouped by mesh. `mesh` is a
    resource path (`Docs/Architecture/Resources.md`): `builtin:cube` (also for
    empty), `builtin:plane`, `builtin:sphere`, or an asset such as
-   `Meshes/pyramid.obj`. Meshes upload on first use and again after
-   `Reload`; missing ones draw nothing. `color` is the base color until materials exist.
-3. One instanced draw per (camera, mesh). Per-instance data (clip transform,
+   `Meshes/pyramid.obj`, and `material` a `.wmat` (base color × texture). Meshes
+   and textures upload on first use and again after `Reload`. Objects whose
+   mesh is still loading or failed draw nothing; objects whose material or
+   texture is still loading draw untextured.
+3. One instanced draw per (camera, mesh, texture). Each texture has its own
+   `PerBatch` descriptor set (`Engine/Shaders/FSL/Wasp.srt.h`), sampled with
+   TheForge's static anisotropic sampler. Per-instance data (clip transform,
    world 3x3, color) goes into a persistently mapped vertex stream, 128 bytes per
    instance, up to 16384 instances per frame; the pass needs no descriptor sets.
 4. Simple directional lighting in the vertex shader.
@@ -204,5 +208,5 @@ version line in the log and no PIX capture markers. See `Docs/ThirdParty.md`.
 
 ## Later
 
-Render graph, materials and textures (resource system), GUI rendering for `Gui*` types, the visibility buffer
+Render graph, PBR materials and more texture maps, GUI rendering for `Gui*` types, the visibility buffer
 from TheForge samples, and multi-viewport for the editor.

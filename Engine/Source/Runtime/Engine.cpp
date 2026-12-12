@@ -39,6 +39,7 @@ Result Engine::Initialize(const EngineConfig& config) {
     // 3. Resources (asset paths in object fields), then rendering, which reads them.
     m_resources = std::make_unique<ResourceManager>();
     m_resources->SetContentDirectory(config.contentDirectory);
+    m_resources->SetAsyncLoading(config.asyncResourceLoading);
 
     WASP_TRY(CreateRenderBackend(config.renderBackend, m_renderer));
     WASP_TRY(m_renderer->Initialize(*this));
@@ -81,6 +82,7 @@ void Engine::DestroyScene(Scene* scene) {
 }
 
 void Engine::Tick(float deltaSeconds) {
+    m_resources->Update(); // publish background loads before anything reads resources
     // Index loop: a behavior may create a scene mid-tick (destroying one mid-tick is not allowed).
     for (usize i = 0; i < m_sceneList.size(); ++i) m_sceneList[i]->Update(deltaSeconds);
     m_scripts->Update(deltaSeconds);

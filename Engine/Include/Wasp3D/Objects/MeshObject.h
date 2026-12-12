@@ -8,8 +8,8 @@ namespace wasp {
 struct MeshObjectData {
     std::string mesh;     // ResourceManager path: "Meshes/crate.obj" (content directory) or a
                           // built-in: "builtin:cube" (default when empty), "builtin:plane", "builtin:sphere"
-    std::string material; // asset path
-    Color color{0.8f, 0.8f, 0.8f, 1.f}; // base color until materials exist
+    std::string material; // ResourceManager path to a .wmat (empty: builtin:default, white)
+    Color color{0.8f, 0.8f, 0.8f, 1.f}; // multiplied by the material base color and texture
     bool visible = true;
     bool castShadows = true;
     bool receiveShadows = true;

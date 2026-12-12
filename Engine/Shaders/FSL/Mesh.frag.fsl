@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// Lit vertex color x the material's base texture (white when it has none).
+#include "Wasp.srt.h"
 
 STRUCT(VSOutput)
 {
     DATA(float4, Position, SV_Position);
     DATA(float4, Color, COLOR);
+    DATA(float2, Uv, TEXCOORD0);
 };
 
 ROOT_SIGNATURE(DefaultRootSignature)
 float4 PS_MAIN(VSOutput In)
 {
     INIT_MAIN;
-    RETURN(In.Color);
+    float4 albedo = SampleTex2D(gBaseTexture, gSamplerAnisotropic, In.Uv);
+    RETURN(In.Color * albedo);
 }

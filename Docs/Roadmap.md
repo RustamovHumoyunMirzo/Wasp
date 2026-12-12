@@ -32,7 +32,8 @@
 - [x] Binary scene format (`.wsceneb`, ADR 0012), read by the same `LoadSceneFile`
 - [x] Native game modules (ADR 0013): C++ types and behaviors from a game library (or linked, static builds), ABI-tag checked
 - [x] Resource system, first slice (ADR 0014): `ResourceManager`, portable asset paths, OBJ meshes, built-ins as resources, hot reload, renderer uploads
-- [ ] Resource system, next: async loading, textures, materials, audio clips, fonts
+- [x] Async loading, textures (TGA, mips), materials (`.wmat`), textured rendering (ADR 0015)
+- [ ] Resource system, next: audio clips, fonts, PNG/JPEG (dependency decision)
 - [ ] Asset pipeline: import and cook (binary meshes, text to binary scenes), glTF (dependency ADR)
 
 ## M3: First real scripting language
