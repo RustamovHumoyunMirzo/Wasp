@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 //
 // OS-layer hooks that TheForge's renderer calls but that normally live in its
-// application framework (OS/Windows/WindowsBase.cpp). Wasp does not use that
-// framework: the host owns the window and the main loop. Compiled into the
-// TheForge static library (cmake/WaspTheForge.cmake).
+// application framework (OS/<Platform>/<Platform>Base and <Platform>Window).
+// Wasp does not use that framework: the host owns the window and the main loop.
+// Compiled into the TheForge static library (cmake/WaspTheForge.cmake); on Apple
+// as Objective-C++.
 #define IMEMORY_FROM_HEADER
 #include <Common_3/OS/Interfaces/IOperatingSystem.h>
 #include <Common_3/Utilities/Interfaces/ILog.h>
@@ -25,3 +26,40 @@ void requestReset(const ResetDesc* pResetDesc) {
 }
 
 unsigned waspTakeForgeResetRequest() { return g_resetRequest.exchange(0); }
+
+#if defined(__ANDROID__)
+#include <android/native_activity.h>
+
+// Read by Vulkan.c (addSwapChain) for Swappy; normally defined in AndroidWindow.cpp.
+WindowDesc gWindow;
+
+void waspSetForgeAndroidWindow(const WindowHandle& handle) { gWindow.handle = handle; }
+
+// Normally in AndroidBase.cpp: attaches the calling thread to the Java VM.
+extern "C" jint AndroidAttachToCurrentThread(WindowDesc* pWindow, JNIEnv** ppEnv) {
+    if (!pWindow || !pWindow->handle.activity || !pWindow->handle.activity->vm) return JNI_ERR;
+    return pWindow->handle.activity->vm->AttachCurrentThread(ppEnv, nullptr);
+}
+#endif
+
+#if defined(__APPLE__)
+// On Apple the time functions live in TheForge's app framework (macOSBase.mm /
+// iOSBase.mm); these have the same meaning (monotonic clock). ITime.h declares
+// them extern "C", which these definitions inherit.
+#include <Common_3/Utilities/Interfaces/ITime.h>
+
+#include <ctime>
+
+uint32_t getSystemTime() { // milliseconds
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return uint32_t(int64_t(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000);
+}
+int64_t getUSec(bool) {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+}
+int64_t getTimerFrequency() { return 1000000; } // getUSec ticks per second
+uint32_t getTimeSinceStart() { return uint32_t(time(nullptr)); }
+#endif

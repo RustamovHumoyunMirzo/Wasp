@@ -195,6 +195,13 @@ WASP_C_API WaspResult wasp_engine_set_render_surface(WaspEngine* engine, const W
 /* Call when the drawable size changes (window resize, rotation). 0x0 pauses presentation. */
 WASP_C_API WaspResult wasp_engine_resize_render_surface(WaspEngine* engine, uint32_t width, uint32_t height);
 
+/* Android only: the app's ANativeActivity* (from ANativeActivity_onCreate or
+ * android_app->activity). Call it before wasp_engine_create: the TheForge backend
+ * reads shaders and GPU data from the APK's assets through it, and uses it for
+ * frame pacing. The activity must outlive every engine; pass NULL to clear it.
+ * Returns WASP_ERROR_NOT_SUPPORTED on other platforms. */
+WASP_C_API WaspResult wasp_android_set_activity(void* activity);
+
 /* What the last wasp_engine_tick() rendered. */
 typedef struct WaspRenderStats {
     uint64_t frameIndex;

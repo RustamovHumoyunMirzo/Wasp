@@ -19,8 +19,12 @@ git submodule update --init --depth 1   # TheForge
 | `windows-msvc` | Visual Studio 18 2026, x64 | MSVC; turns on the TheForge backend with Direct3D 12. Build presets `windows-msvc-debug` / `-release` |
 | `windows-msvc-vulkan` | Visual Studio 18 2026, x64 | same with Vulkan (`WASP_THEFORGE_API=VULKAN`). Build presets `windows-msvc-vulkan-debug` / `-release` |
 | `macos-xcode` | Xcode | |
+| `macos-xcode-metal` | Xcode | same with the TheForge backend on Metal (not built yet) |
 | `ios-xcode` | Xcode, iOS arm64 | runtime only, static libraries, no tests/samples |
-| `android-arm64` | Ninja + NDK toolchain | needs `ANDROID_NDK_HOME`. Produces the runtime `.so` files; package them with Gradle |
+| `ios-xcode-metal` | Xcode, iOS arm64 | same with the TheForge backend on Metal (not built yet) |
+| `android-arm64` | Ninja + NDK toolchain | devices. Needs `ANDROID_NDK_HOME`. Builds `Wasp3D.so`, the script plugin, `WaspTests` and `HelloWasp`; package the `.so` files with Gradle. Build preset of the same name |
+| `android-x86_64` | Ninja + NDK toolchain | same for the x86_64 emulator; run `WaspTests`/`HelloWasp` with `adb push` + `adb shell`. Null renderer only: TheForge has no x86_64 Android renderer |
+| `android-arm64-theforge` | Ninja + NDK toolchain | `android-arm64` with the TheForge backend (Vulkan). Also stages `<build>/assets` for the APK (see `Docs/Architecture/Rendering.md`) |
 
 ```sh
 cmake --preset ninja-debug
@@ -47,10 +51,10 @@ Build/windows-msvc/bin/Debug/HelloWaspWindow   # renders until closed; --frames 
 | `WASP_BUILD_TESTS` | ON | build `WaspTests` |
 | `WASP_BUILD_SAMPLES` | ON | build `Samples/` |
 | `WASP_BUILD_SHARED` | ON (OFF on iOS) | shared `Wasp3D` + plugins. OFF = static libraries + host-registered languages (the iOS model, testable on desktop) |
-| `WASP_WITH_THEFORGE` | OFF (ON in `windows-msvc`) | build the TheForge render backend. Windows + MSVC (Direct3D 12) only for now; configuration stops with an explanation elsewhere |
+| `WASP_WITH_THEFORGE` | OFF (ON in the `*-msvc*`, `*-theforge` and `*-metal` presets) | build the TheForge render backend: Windows (MSVC, not MinGW), Android arm64, macOS, iOS. Configuration stops with an explanation elsewhere (Linux for now) |
 | `WASP_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` on Wasp targets (not third-party) |
 | `WASP_ENABLE_ASSERTS` | OFF | keep `WASP_ASSERT` in release builds |
-| `WASP_THEFORGE_API` | `D3D12` | graphics API compiled into the TheForge backend: `D3D12` or `VULKAN` (Windows). One per build |
+| `WASP_THEFORGE_API` | platform default | graphics API compiled into the TheForge backend, one per build: `D3D12` (default) or `VULKAN` on Windows, `VULKAN` on Android, `METAL` on Apple |
 | `WASP_THEFORGE_DIR` | `ThirdParty/TheForge` | TheForge checkout |
 
 ## Windows notes

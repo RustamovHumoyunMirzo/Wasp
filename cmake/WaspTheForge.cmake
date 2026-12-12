@@ -11,14 +11,19 @@
 #                         and resource loader (no app framework, UI, Lua, profiler)
 #   wasp_add_fsl_shaders  compiles FSL shaders into the binary folder
 #   WASP_THEFORGE_API     the graphics API compiled in (TheForge v1.63 builds one
-#                         API per binary): D3D12 or VULKAN on Windows
+#                         API per binary, ADR 0009): D3D12 or VULKAN on Windows,
+#                         VULKAN on Android, METAL on macOS / iOS
 #
-# Source lists follow Examples_3/Unit_Tests/PC_VS2019/Libraries/{OS,Renderer}
-# and Libraries/Tests/RendererVulkan.vcxproj. When updating the pinned TheForge
-# tag, re-check those lists.
+# Source lists follow TheForge's own projects; re-check them when updating the
+# pinned TheForge tag:
+#   Windows  Examples_3/Unit_Tests/PC_VS2019/Libraries/{OS,Renderer}
+#   Android  Examples_3/Unit_Tests/Android_VS2019/Libraries/{OS,Renderer}
+#   Apple    Examples_3/Unit_Tests/macOS_Xcode/The-Forge (macOS and iOS targets)
 #
-# Supported so far: Windows + MSVC with Direct3D 12 or Vulkan. Linux, Android
-# (Vulkan) and Apple (Metal) are milestone M1 follow-ups (Docs/Roadmap.md).
+# Status: Windows (D3D12, Vulkan) is built and tested. Android (arm64 only:
+# TheForge has no Android x86_64 renderer) is cross-built but not run yet.
+# macOS / iOS (Metal) are written from TheForge's Xcode project but not built
+# yet (needs a Mac). Linux (Vulkan) is next.
 
 set(TF "${WASP_THEFORGE_DIR}/Common_3")
 
@@ -27,18 +32,41 @@ if(NOT EXISTS "${TF}")
         "WASP_WITH_THEFORGE=ON but TheForge was not found at ${WASP_THEFORGE_DIR}.\n"
         "Run: git submodule update --init --depth 1 ThirdParty/TheForge")
 endif()
-if(NOT WIN32 OR NOT MSVC)
+# ---- platform and graphics API -----------------------------------------------
+if(WIN32)
+    if(NOT MSVC)
+        message(FATAL_ERROR
+            "TheForge does not build with MinGW. On Windows use the 'windows-msvc' or "
+            "'windows-msvc-vulkan' preset, or configure with -DWASP_WITH_THEFORGE=OFF.")
+    endif()
+    set(WASP_THEFORGE_PLATFORM WINDOWS)
+    set(_wasp_tf_apis D3D12 VULKAN)
+elseif(ANDROID)
+    if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR
+            "TheForge renders on Android only for arm64-v8a (got '${ANDROID_ABI}'). "
+            "Use the 'android-arm64-theforge' preset, or -DWASP_WITH_THEFORGE=OFF for other ABIs.")
+    endif()
+    set(WASP_THEFORGE_PLATFORM ANDROID)
+    set(_wasp_tf_apis VULKAN)
+elseif(APPLE)
+    set(WASP_THEFORGE_PLATFORM APPLE)
+    set(_wasp_tf_apis METAL)
+    enable_language(OBJC OBJCXX) # TheForge's Metal renderer and its headers are Objective-C(++)
+else()
     message(FATAL_ERROR
-        "The TheForge backend currently builds on Windows with MSVC (Direct3D 12) only. "
-        "Use the 'windows-msvc' preset, or configure with -DWASP_WITH_THEFORGE=OFF.")
+        "The TheForge backend does not support ${CMAKE_SYSTEM_NAME} yet (Linux/Vulkan is next, "
+        "see Docs/Roadmap.md). Configure with -DWASP_WITH_THEFORGE=OFF.")
 endif()
 
-set(WASP_THEFORGE_API "D3D12" CACHE STRING "Graphics API of the TheForge backend (Windows: D3D12 or VULKAN)")
-set_property(CACHE WASP_THEFORGE_API PROPERTY STRINGS D3D12 VULKAN)
-if(NOT WASP_THEFORGE_API MATCHES "^(D3D12|VULKAN)$")
-    message(FATAL_ERROR "WASP_THEFORGE_API must be D3D12 or VULKAN (got '${WASP_THEFORGE_API}')")
+list(GET _wasp_tf_apis 0 _wasp_tf_default_api)
+set(WASP_THEFORGE_API "${_wasp_tf_default_api}" CACHE STRING "Graphics API of the TheForge backend (Windows: D3D12 or VULKAN; Android: VULKAN; Apple: METAL)")
+set_property(CACHE WASP_THEFORGE_API PROPERTY STRINGS ${_wasp_tf_apis})
+if(NOT WASP_THEFORGE_API IN_LIST _wasp_tf_apis)
+    string(REPLACE ";" ", " _wasp_tf_api_text "${_wasp_tf_apis}")
+    message(FATAL_ERROR "WASP_THEFORGE_API must be one of ${_wasp_tf_api_text} on ${CMAKE_SYSTEM_NAME} (got '${WASP_THEFORGE_API}')")
 endif()
-message(STATUS "Wasp: TheForge render backend with ${WASP_THEFORGE_API}")
+message(STATUS "Wasp: TheForge render backend with ${WASP_THEFORGE_API} (${CMAKE_SYSTEM_NAME})")
 
 # ---- trimmed configuration -------------------------------------------------
 # TheForge lets a project replace Application/Config.h (EXTERNAL_CONFIG_FILEPATH).
@@ -90,22 +118,51 @@ set(WASP_THEFORGE_SOURCES
     ${TF}/Utilities/ThirdParty/OpenSource/zstd/decompress/zstd_decompress_block.c
     ${TF}/Utilities/Threading/ThreadSystem.c
     ${TF}/Utilities/Timer.c
-    # OS (Windows), without the application framework (WindowsBase/WindowsWindow)
-    ${TF}/OS/CPUConfig.cpp
-    ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/impl_x86_windows.c
-    ${TF}/OS/Windows/WindowsFileSystem.cpp
-    ${TF}/OS/Windows/WindowsLog.c
-    ${TF}/OS/Windows/WindowsStackTraceDump.cpp
-    ${TF}/OS/Windows/WindowsThread.c
-    ${TF}/OS/Windows/WindowsTime.c
     # Renderer, API independent part
     ${TF}/Graphics/GraphicsConfig.cpp
     ${TF}/Resources/ResourceLoader/ResourceLoader.cpp
     # Wasp's stand-ins for the parts of TheForge's app framework the renderer calls
     ${PROJECT_SOURCE_DIR}/Engine/Source/Render/TheForge/TheForgeOSShim.cpp
-    # No-op stand-ins for NVAPI and WinPixEventRuntime (proprietary, not linked)
-    ${PROJECT_SOURCE_DIR}/Engine/Source/Render/TheForge/TheForgeVendorStubs.c
 )
+
+# OS layer, without TheForge's application framework (*Base / *Window files):
+# the host owns windows and the main loop. TheForgeOSShim.cpp supplies the few
+# framework functions the renderer calls.
+if(WASP_THEFORGE_PLATFORM STREQUAL "WINDOWS")
+    list(APPEND WASP_THEFORGE_SOURCES
+        ${TF}/OS/CPUConfig.cpp
+        ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/impl_x86_windows.c
+        ${TF}/OS/Windows/WindowsFileSystem.cpp
+        ${TF}/OS/Windows/WindowsLog.c
+        ${TF}/OS/Windows/WindowsStackTraceDump.cpp
+        ${TF}/OS/Windows/WindowsThread.c
+        ${TF}/OS/Windows/WindowsTime.c
+        # No-op stand-ins for NVAPI and WinPixEventRuntime (proprietary, not linked)
+        ${PROJECT_SOURCE_DIR}/Engine/Source/Render/TheForge/TheForgeVendorStubs.c)
+elseif(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
+    list(APPEND WASP_THEFORGE_SOURCES
+        ${TF}/OS/CPUConfig.cpp
+        ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/hwcaps.c
+        ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/impl_aarch64_linux_or_android.c
+        ${TF}/OS/Android/AndroidFileSystem.cpp # resources come from the APK's assets
+        ${TF}/OS/Android/AndroidLog.c
+        ${TF}/OS/Android/AndroidThread.c
+        ${TF}/OS/Android/AndroidTime.c
+        ${TF}/Utilities/FileSystem/UnixFileSystem.c)
+else() # APPLE (time functions live in TheForge's app framework there: see the shim)
+    list(APPEND WASP_THEFORGE_SOURCES
+        ${TF}/OS/CPUConfig.cpp
+        ${TF}/OS/Darwin/CocoaFileSystem.mm
+        ${TF}/OS/Darwin/DarwinLog.c
+        ${TF}/OS/Darwin/DarwinThread.c
+        ${TF}/Utilities/FileSystem/UnixFileSystem.c)
+    if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64"))
+        list(APPEND WASP_THEFORGE_SOURCES ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/impl_x86_macos.c)
+    endif()
+    if(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64"))
+        list(APPEND WASP_THEFORGE_SOURCES ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/impl_aarch64_iOS.c)
+    endif()
+endif()
 
 if(WASP_THEFORGE_API STREQUAL "D3D12")
     list(APPEND WASP_THEFORGE_SOURCES
@@ -114,113 +171,215 @@ if(WASP_THEFORGE_API STREQUAL "D3D12")
         ${TF}/Graphics/Direct3D12/Direct3D12Hooks.c
         ${TF}/Graphics/Direct3D12/Direct3D12Raytracing.c)
     set(WASP_FSL_LANGUAGE DIRECT3D12)
-else()
+elseif(WASP_THEFORGE_API STREQUAL "VULKAN")
     list(APPEND WASP_THEFORGE_SOURCES
         ${TF}/Graphics/Vulkan/Vulkan.c
         ${TF}/Graphics/Vulkan/Vulkan_cxx.cpp
         ${TF}/Graphics/Vulkan/VulkanRaytracing.c)
-    set(WASP_FSL_LANGUAGE VULKAN)
+    if(ANDROID)
+        set(WASP_FSL_LANGUAGE ANDROID_VULKAN)
+    else()
+        set(WASP_FSL_LANGUAGE VULKAN)
+    endif()
+else() # METAL
+    list(APPEND WASP_THEFORGE_SOURCES
+        ${TF}/Graphics/Metal/MetalRenderer.mm
+        ${TF}/Graphics/Metal/MetalRaytracing.mm)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        set(WASP_FSL_LANGUAGE IOS)
+    else()
+        set(WASP_FSL_LANGUAGE MACOS)
+    endif()
 endif()
 
 add_library(wasp_theforge STATIC ${WASP_THEFORGE_SOURCES})
+if(WASP_THEFORGE_PLATFORM STREQUAL "APPLE")
+    # Includes TheForge headers that hold Metal types.
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/Engine/Source/Render/TheForge/TheForgeOSShim.cpp" PROPERTIES LANGUAGE OBJCXX)
+endif()
 add_library(Wasp::TheForge ALIAS wasp_theforge)
 set_target_properties(wasp_theforge PROPERTIES OUTPUT_NAME "TheForge" FOLDER "ThirdParty")
 target_include_directories(wasp_theforge SYSTEM PUBLIC "${WASP_THEFORGE_DIR}" "${TF}")
 target_compile_definitions(wasp_theforge PUBLIC
     EXTERNAL_CONFIG_FILEPATH="${WASP_THEFORGE_CONFIG}"
-    WASP_THEFORGE_API_${WASP_THEFORGE_API}=1
-    _HAS_EXCEPTIONS=0
-    _CRT_SECURE_NO_WARNINGS
-    NOMINMAX
-    WIN32_LEAN_AND_MEAN)
-if(WASP_THEFORGE_API STREQUAL "D3D12")
-    target_compile_definitions(wasp_theforge PUBLIC D3D12_AGILITY_SDK=1 D3D12_AGILITY_SDK_VERSION=715)
-else()
-    # TheForge's switch for "Vulkan instead of the platform default" on Windows.
-    target_compile_definitions(wasp_theforge PUBLIC FORGE_EXPLICIT_RENDERER_API FORGE_EXPLICIT_RENDERER_API_VULKAN)
-endif()
-# Direct3D12.c defines three IIDs that "dxguid.lib is missing"; Windows SDK
-# 10.0.26100 added them, which makes the link fail with duplicate symbols.
-# Renaming them inside this library keeps TheForge's own copies private.
-target_compile_definitions(wasp_theforge PRIVATE
-    IID_ID3D12StateObjectProperties1=WaspTF_IID_ID3D12StateObjectProperties1
-    IID_ID3D12WorkGraphProperties=WaspTF_IID_ID3D12WorkGraphProperties
-    IID_ID3D12GraphicsCommandList10=WaspTF_IID_ID3D12GraphicsCommandList10)
-# Same flags TheForge's own projects use; its warnings are not ours to fix.
-target_compile_options(wasp_theforge PRIVATE /W3 /MP /GR- /permissive- /wd4201 /wd4324 /wd4127 /wd5287)
-# Licensing (Wasp is GPLv3, see Docs/ThirdParty.md): only GPL-compatible vendor
-# code is linked. DXC is NCSA-licensed and AMD AGS is MIT. NVIDIA NVAPI and
-# Microsoft WinPixEventRuntime are proprietary: they are NOT linked, and
-# TheForgeVendorStubs.c answers "not available" in their place.
+    WASP_THEFORGE_API_${WASP_THEFORGE_API}=1)
 set(_wasp_tf_vendor "${TF}/Graphics/ThirdParty/OpenSource")
-target_link_libraries(wasp_theforge PUBLIC
-    dxgi dxguid dbghelp wbemuuid shlwapi winmm
-    "${_wasp_tf_vendor}/ags/ags_lib/lib/amd_ags_x64.lib")
-if(WASP_THEFORGE_API STREQUAL "D3D12")
-    target_link_libraries(wasp_theforge PUBLIC d3d12 "${_wasp_tf_vendor}/DirectXShaderCompiler/lib/x64/dxcompiler.lib")
-endif()
-# Vulkan needs no import library: volk loads vulkan-1.dll (the system loader) at runtime.
 
-# ---- runtime files next to the binaries ------------------------------------
-# DXC (runtime shader reflection, NCSA), AMD AGS (MIT), the GPU database, and
-# the D3D12 Agility SDK runtime (Microsoft license; loaded only by hosts that opt
-# in with WASP_D3D12_AGILITY_SDK_EXPORTS, see Docs/ThirdParty.md). dxil.dll
+if(WASP_THEFORGE_PLATFORM STREQUAL "WINDOWS")
+    target_compile_definitions(wasp_theforge PUBLIC _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(WASP_THEFORGE_API STREQUAL "D3D12")
+        target_compile_definitions(wasp_theforge PUBLIC D3D12_AGILITY_SDK=1 D3D12_AGILITY_SDK_VERSION=715)
+    else()
+        # TheForge's switch for "Vulkan instead of the platform default" on Windows.
+        target_compile_definitions(wasp_theforge PUBLIC FORGE_EXPLICIT_RENDERER_API FORGE_EXPLICIT_RENDERER_API_VULKAN)
+    endif()
+    # Direct3D12.c defines three IIDs that "dxguid.lib is missing"; Windows SDK
+    # 10.0.26100 added them, which makes the link fail with duplicate symbols.
+    # Renaming them inside this library keeps TheForge's own copies private.
+    target_compile_definitions(wasp_theforge PRIVATE
+        IID_ID3D12StateObjectProperties1=WaspTF_IID_ID3D12StateObjectProperties1
+        IID_ID3D12WorkGraphProperties=WaspTF_IID_ID3D12WorkGraphProperties
+        IID_ID3D12GraphicsCommandList10=WaspTF_IID_ID3D12GraphicsCommandList10)
+    # Same flags TheForge's own projects use; its warnings are not ours to fix.
+    target_compile_options(wasp_theforge PRIVATE /W3 /MP /GR- /permissive- /wd4201 /wd4324 /wd4127 /wd5287)
+    # Licensing (Wasp is GPLv3, see Docs/ThirdParty.md): only GPL-compatible vendor
+    # code is linked. DXC is NCSA-licensed and AMD AGS is MIT. NVIDIA NVAPI and
+    # Microsoft WinPixEventRuntime are proprietary: they are NOT linked, and
+    # TheForgeVendorStubs.c answers "not available" in their place.
+    target_link_libraries(wasp_theforge PUBLIC
+        dxgi dxguid dbghelp wbemuuid shlwapi winmm
+        "${_wasp_tf_vendor}/ags/ags_lib/lib/amd_ags_x64.lib")
+    if(WASP_THEFORGE_API STREQUAL "D3D12")
+        target_link_libraries(wasp_theforge PUBLIC d3d12 "${_wasp_tf_vendor}/DirectXShaderCompiler/lib/x64/dxcompiler.lib")
+    endif()
+    # Vulkan needs no import library: volk loads vulkan-1.dll (the system loader) at runtime.
+else()
+    # clang (NDK / Apple). TheForge is C99/C++14 code with its own warning level;
+    # its warnings are not ours to fix (Wasp's own code keeps -Werror).
+    target_compile_options(wasp_theforge PRIVATE -w -fno-exceptions -fno-rtti
+        $<$<COMPILE_LANGUAGE:C,OBJC>:-std=gnu99>)
+    set_target_properties(wasp_theforge PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
+    # Android Frame Pacing (Swappy, from Google's AGDK, Apache-2.0): TheForge's
+    # Vulkan renderer always uses it on Android. libvulkan.so is loaded by volk.
+    target_compile_definitions(wasp_theforge PUBLIC ANDROID_ARM_NEON)
+    # IOperatingSystem.h includes the NDK's native_app_glue header (types only;
+    # the glue itself is compiled by hosts that use it).
+    target_include_directories(wasp_theforge SYSTEM PUBLIC
+        "${ANDROID_NDK}/sources/android/native_app_glue"
+        "${TF}/OS/ThirdParty/OpenSource/agdk/include")
+    target_link_libraries(wasp_theforge PUBLIC
+        "${TF}/OS/ThirdParty/OpenSource/agdk/libs/arm64-v8a_cpp_static_Release/libswappy_static.a"
+        android log atomic)
+endif()
+
+if(WASP_THEFORGE_PLATFORM STREQUAL "APPLE")
+    target_compile_options(wasp_theforge PRIVATE $<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>)
+    target_link_libraries(wasp_theforge PUBLIC
+        "-framework Foundation" "-framework Metal" "-framework MetalKit"
+        "-framework MetalPerformanceShaders" "-framework QuartzCore" "-framework IOKit")
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        target_link_libraries(wasp_theforge PUBLIC "-framework UIKit")
+    else()
+        target_link_libraries(wasp_theforge PUBLIC "-framework AppKit")
+    endif()
+endif()
+
+# Sources outside wasp_theforge that include TheForge headers (the backend) need
+# them compiled the same way: as Objective-C++ with ARC on Apple, where
+# IGraphics.h holds Metal (id<MTL...>) members.
+function(wasp_theforge_source_properties)
+    if(WASP_THEFORGE_PLATFORM STREQUAL "APPLE")
+        set_source_files_properties(${ARGN} PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
+    endif()
+endfunction()
+
+# ---- runtime files ------------------------------------------------------------
+# Windows: DXC (runtime shader reflection, NCSA), AMD AGS (MIT), the GPU database,
+# and the D3D12 Agility SDK runtime (Microsoft license; loaded only by hosts that
+# opt in with WASP_D3D12_AGILITY_SDK_EXPORTS, see Docs/ThirdParty.md). dxil.dll
 # (Microsoft, shader signing) is not needed: shaders are compiled at build time.
 # Vulkan: the Khronos validation layer (Apache-2.0), enabled by TheForge in debug
 # builds; the backend points VK_LAYER_PATH at the runtime dir.
 set(_wasp_tf_bin "${TF}/Graphics/ThirdParty/OpenSource")
-set(WASP_THEFORGE_RUNTIME_FILES "${_wasp_tf_bin}/ags/ags_lib/lib/amd_ags_x64.dll")
+set(WASP_THEFORGE_RUNTIME_FILES "")
 set(_wasp_agility_dlls "")
-if(WASP_THEFORGE_API STREQUAL "D3D12")
-    list(APPEND WASP_THEFORGE_RUNTIME_FILES "${_wasp_tf_bin}/DirectXShaderCompiler/bin/x64/dxcompiler.dll")
-    file(GLOB _wasp_agility_dlls "${_wasp_tf_bin}/Direct3d12Agility/bin/x64/*.dll")
+if(WASP_THEFORGE_PLATFORM STREQUAL "WINDOWS")
+    list(APPEND WASP_THEFORGE_RUNTIME_FILES "${_wasp_tf_bin}/ags/ags_lib/lib/amd_ags_x64.dll")
+    if(WASP_THEFORGE_API STREQUAL "D3D12")
+        list(APPEND WASP_THEFORGE_RUNTIME_FILES "${_wasp_tf_bin}/DirectXShaderCompiler/bin/x64/dxcompiler.dll")
+        file(GLOB _wasp_agility_dlls "${_wasp_tf_bin}/Direct3d12Agility/bin/x64/*.dll")
+    else()
+        list(APPEND WASP_THEFORGE_RUNTIME_FILES
+            "${_wasp_tf_bin}/VulkanSDK/bin/Win32/VkLayer_khronos_validation.dll"
+            "${_wasp_tf_bin}/VulkanSDK/bin/Win32/VkLayer_khronos_validation.json")
+    endif()
+    set(_wasp_gpu_data "${TF}/OS/Windows/pc_gpu.data")
+elseif(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
+    # Goes into the APK's native library folder; Android loads layers from there.
+    list(APPEND WASP_THEFORGE_RUNTIME_FILES "${_wasp_tf_bin}/VulkanSDK/bin/Android/libVkLayer_khronos_validation.so")
+    set(_wasp_gpu_data "${TF}/OS/Android/android_gpu.data")
 else()
-    list(APPEND WASP_THEFORGE_RUNTIME_FILES
-        "${_wasp_tf_bin}/VulkanSDK/bin/Win32/VkLayer_khronos_validation.dll"
-        "${_wasp_tf_bin}/VulkanSDK/bin/Win32/VkLayer_khronos_validation.json")
+    set(_wasp_gpu_data "${TF}/OS/Darwin/apple_gpu.data")
 endif()
 
 # Executables and shared libraries go to <build>/bin (or bin/<config> with
-# multi-config generators); TheForge's runtime files must sit beside them.
+# multi-config generators).
 if(CMAKE_CONFIGURATION_TYPES)
     set(WASP_RUNTIME_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>")
 else()
     set(WASP_RUNTIME_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 endif()
+# Where TheForge reads its data (shaders, gpu.data, gpu.cfg). Desktop: next to the
+# binaries. Android: <build>/assets, to be packaged as the APK's assets (TheForge
+# reads them through the AAssetManager; PathStatement.txt maps its directories).
+# gpu.data / gpu.cfg sit in <data dir>/GPUConfig on Android (PathStatement.Android.txt).
+if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
+    set(WASP_THEFORGE_DATA_DIR "${CMAKE_BINARY_DIR}/assets")
+    set(WASP_THEFORGE_GPU_CONFIG_DIR "${WASP_THEFORGE_DATA_DIR}/GPUConfig")
+else()
+    set(WASP_THEFORGE_DATA_DIR "${WASP_RUNTIME_DIR}")
+    set(WASP_THEFORGE_GPU_CONFIG_DIR "${WASP_RUNTIME_DIR}")
+endif()
 
-# Copies TheForge runtime files into the runtime directory after <target> builds.
+# Copies TheForge runtime files and data after <target> builds.
 function(wasp_copy_theforge_runtime target)
-    set(_agility "")
+    set(_commands "")
+    if(WASP_THEFORGE_RUNTIME_FILES)
+        list(APPEND _commands COMMAND ${CMAKE_COMMAND} -E copy_if_different ${WASP_THEFORGE_RUNTIME_FILES} "${WASP_RUNTIME_DIR}")
+    endif()
     if(_wasp_agility_dlls)
-        set(_agility
+        list(APPEND _commands
             COMMAND ${CMAKE_COMMAND} -E make_directory "${WASP_RUNTIME_DIR}/D3D12"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_wasp_agility_dlls} "${WASP_RUNTIME_DIR}/D3D12")
     endif()
+    if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
+        list(APPEND _commands COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/Engine/Config/PathStatement.Android.txt" "${WASP_THEFORGE_DATA_DIR}/PathStatement.txt")
+    endif()
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${WASP_THEFORGE_RUNTIME_FILES} "${WASP_RUNTIME_DIR}"
-        ${_agility}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TF}/OS/Windows/pc_gpu.data" "${WASP_RUNTIME_DIR}/gpu.data"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/Engine/Config/gpu.cfg" "${WASP_RUNTIME_DIR}/gpu.cfg"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${WASP_THEFORGE_GPU_CONFIG_DIR}"
+        ${_commands}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_wasp_gpu_data}" "${WASP_THEFORGE_GPU_CONFIG_DIR}/gpu.data"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/Engine/Config/gpu.cfg" "${WASP_THEFORGE_GPU_CONFIG_DIR}/gpu.cfg"
         VERBATIM)
 endfunction()
 
 # ---- FSL shaders -----------------------------------------------------------
 # wasp_add_fsl_shaders(<target> LIST <shaders.list> [DEPENDS <files>...])
-# Compiles every shader in the FSL list file for WASP_THEFORGE_API at build time
-# (DXC for D3D12, TheForge's bundled glslangValidator for Vulkan).
-# Output: <runtime dir>/Shaders (generated HLSL) and <runtime dir>/CompiledShaders
+# Compiles every shader in the FSL list file for WASP_THEFORGE_API at build time:
+# DXC for D3D12, TheForge's bundled glslangValidator for Vulkan (Windows and Linux
+# hosts), xcrun metal for Metal (needs a Mac with Xcode).
+# Output: <data dir>/Shaders (generated sources) and <data dir>/CompiledShaders/<API>
 # (binaries), where the TheForge backend looks for them.
-set(WASP_THEFORGE_PYTHON "${WASP_THEFORGE_DIR}/Tools/python-3.6.0-embed-amd64/python.exe")
+if(CMAKE_HOST_WIN32)
+    set(WASP_THEFORGE_PYTHON "${WASP_THEFORGE_DIR}/Tools/python-3.6.0-embed-amd64/python.exe")
+else()
+    find_package(Python3 3.6 REQUIRED COMPONENTS Interpreter)
+    set(WASP_THEFORGE_PYTHON "${Python3_EXECUTABLE}")
+endif()
+set(_wasp_fsl_env "")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    set(_wasp_fsl_env "FSL_COMPILER_LINUX_VK=${TF}/Graphics/ThirdParty/OpenSource/VulkanSDK/bin/Linux")
+elseif(CMAKE_HOST_APPLE AND WASP_THEFORGE_API STREQUAL "VULKAN")
+    message(WARNING "TheForge bundles no glslangValidator for macOS hosts: set FSL_COMPILER_VK to a folder with glslangValidator.exe (or build Vulkan shaders on Windows/Linux).")
+endif()
 function(wasp_add_fsl_shaders target)
     cmake_parse_arguments(ARG "" "LIST" "DEPENDS" ${ARGN})
     get_filename_component(_name "${ARG_LIST}" NAME_WE)
     set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/fsl/$<CONFIG>/${target}_${_name}.stamp") # per config: each has its own bin dir
-    set(_out "${WASP_RUNTIME_DIR}")
+    set(_out "${WASP_THEFORGE_DATA_DIR}")
+    set(_sources "${_out}/Shaders")
+    if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
+        set(_sources "${CMAKE_CURRENT_BINARY_DIR}/fsl_sources") # not needed in the APK
+    endif()
     add_custom_command(
         OUTPUT "${_stamp}"
-        COMMAND "${WASP_THEFORGE_PYTHON}" "${TF}/Tools/ForgeShadingLanguage/fsl.py"
+        COMMAND ${CMAKE_COMMAND} -E env ${_wasp_fsl_env} -- "${WASP_THEFORGE_PYTHON}" "${TF}/Tools/ForgeShadingLanguage/fsl.py"
                 "${ARG_LIST}"
-                -d "${_out}/Shaders" -b "${_out}/CompiledShaders"
+                -d "${_sources}" -b "${_out}/CompiledShaders"
                 -i "${CMAKE_CURRENT_BINARY_DIR}/fsl_tmp"
                 -l ${WASP_FSL_LANGUAGE} --compile
         COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"

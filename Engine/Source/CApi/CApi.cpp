@@ -7,9 +7,11 @@
 #include <Wasp3D/Runtime/Engine.h>
 #include <Wasp3D/Scene/Scene.h>
 #include <wasp/wasp.h>
+#include <wasp/wasp_platform.h>
 #include <wasp/wasp_script.h>
 
 #include "Internal/CHandles.h"
+#include "Platform/PlatformContext.h"
 
 #include <string>
 
@@ -115,6 +117,16 @@ WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* o
     outStats->presented = s.presented ? 1 : 0;
     outStats->deviceResets = s.deviceResets;
     return WASP_OK;
+}
+
+WaspResult wasp_android_set_activity(void* activity) {
+#if defined(WASP_PLATFORM_ANDROID)
+    platform::SetAndroidActivity(activity);
+    return WASP_OK;
+#else
+    (void)activity;
+    return Report({ErrorCode::NotSupported, "wasp_android_set_activity is only available on Android"});
+#endif
 }
 
 const char* wasp_engine_renderer_name(const WaspEngine* engine) {

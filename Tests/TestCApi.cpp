@@ -4,6 +4,7 @@
 #include "TestHelpers.h"
 
 #include <wasp/wasp.h>
+#include <wasp/wasp_platform.h>
 
 #include <cstring>
 
@@ -111,6 +112,16 @@ WASP_TEST(CApiBehaviorRegistration) {
     WASP_CHECK(wasp_object_remove_behavior(f.scene, audio, 0) == WASP_OK);
     wasp_engine_tick(f.engine, 0.016f);
     WASP_CHECK(g_cUpdates == 1);
+}
+
+WASP_TEST(CApiAndroidActivity) {
+#if defined(WASP_PLATFORM_ANDROID)
+    WASP_CHECK(wasp_android_set_activity(nullptr) == WASP_OK);
+#else
+    int dummy = 0;
+    WASP_CHECK(wasp_android_set_activity(&dummy) == WASP_ERROR_NOT_SUPPORTED);
+    WASP_CHECK(std::strlen(wasp_last_error()) > 0);
+#endif
 }
 
 WASP_TEST(CApiRenderSurfaceAndStats) {

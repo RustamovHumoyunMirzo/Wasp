@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+#
+# TheForge resource directories on Android, packaged as PathStatement.txt at the
+# root of the APK's assets (cmake/WaspTheForge.cmake stages <build>/assets).
+# "bundled" directories are read from the APK through the AAssetManager; the
+# others live under the app's external data path and are writable.
+# Format: [bundled] RD_NAME = path/   (spaces around '=' are required; paths must
+# not be empty). TheForge creates only the RD_PIPELINE_CACHE folder, so every
+# writable directory shares it.
+bundled RD_SHADER_BINARIES = CompiledShaders/
+bundled RD_GPU_CONFIG = GPUConfig/
+bundled RD_OTHER_FILES = GPUConfig/
+bundled RD_TEXTURES = Textures/
+bundled RD_MESHES = Meshes/
+bundled RD_FONTS = Fonts/
+bundled RD_ANIMATIONS = Animations/
+bundled RD_AUDIO = Audio/
+bundled RD_SCRIPTS = Scripts/
+RD_PIPELINE_CACHE = Cache/
+RD_LOG = Cache/
+RD_DEBUG = Cache/
+RD_SCREENSHOTS = Cache/

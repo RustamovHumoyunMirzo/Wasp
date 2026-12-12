@@ -28,6 +28,18 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
   `HelloWaspWindowRecoversDevice` GPU test.
 - `Engine/Config/gpu.cfg`: Wasp's GPU selection rules (prefer the higher preset GPU).
 - `Platform/Environment` helpers (`SetEnvironmentIfUnset`, `GetEnvironment`).
+- Android: `android-x86_64` preset (emulator) next to `android-arm64`; both now
+  build the tests and samples. Cross-built with NDK r27, 0 warnings.
+- TheForge backend on Android arm64 (Vulkan, preset `android-arm64-theforge`):
+  Android OS layer, Swappy, APK asset staging (`<build>/assets`,
+  `Engine/Config/PathStatement.Android.txt`), `WASP_SURFACE_ANDROID`. Cross-built;
+  not run yet (ADR 0010).
+- C ABI: `wasp_android_set_activity` (additive; `WASP_ERROR_NOT_SUPPORTED` off Android).
+- TheForge backend on macOS / iOS (Metal, presets `macos-xcode-metal`,
+  `ios-xcode-metal`): Objective-C++ build, `WASP_SURFACE_COCOA` / `UIKIT`. Not built
+  yet (needs a Mac).
+- The FSL build step uses a system Python 3 on non-Windows hosts.
+- Fixed: a failed TheForge initialization left its use count raised.
 - Licensed under GPL-3.0-or-later: `LICENSE`, SPDX headers on all source files,
   ADR 0006, `Docs/ThirdParty.md`, licensing rules for contributors and agents.
 - iOS as a game-runtime target (no editor on iOS): `wasp_platform.h` detection macros,

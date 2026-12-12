@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 //
-// TheForge render backend: Direct3D 12 or Vulkan (chosen at build time with
-// WASP_THEFORGE_API; TheForge v1.63 compiles one API per binary). Metal follows.
+// TheForge render backend: Direct3D 12 or Vulkan on Windows, Vulkan on Android,
+// Metal on macOS / iOS (chosen at build time with WASP_THEFORGE_API; TheForge
+// v1.63 compiles one API per binary, ADR 0009). On Apple this file is compiled
+// as Objective-C++ (TheForge's headers hold Metal types there).
 //
 // This file and cmake/WaspTheForge.cmake are the only places in Wasp that know
 // about TheForge. Each frame it walks the typed pools directly (TBA: a Camera's
@@ -21,6 +23,9 @@
 
 #include "../../Platform/DynamicLibrary.h"
 #include "../../Platform/Environment.h"
+#include "../../Platform/PlatformContext.h"
+
+#include <wasp/wasp_platform.h>
 
 #include <Wasp3D/Core/Log.h>
 #include <Wasp3D/Objects/BuiltinTypes.h>
@@ -58,10 +63,43 @@ constexpr u32 kFramesInFlight = 2;
 
 #if defined(WASP_THEFORGE_API_VULKAN)
 constexpr const char* kBackendName = "TheForge (Vulkan)";
+#elif defined(WASP_THEFORGE_API_METAL)
+constexpr const char* kBackendName = "TheForge (Metal)";
 #else
 constexpr const char* kBackendName = "TheForge (Direct3D 12)";
 #endif
+
+// The surface type this build presents to (the host owns the window, ADR 0007).
+#if defined(WASP_PLATFORM_WINDOWS)
+constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_WIN32;
+#define WASP_TF_SURFACE_TEXT "WASP_SURFACE_WIN32 (HWND)"
+#elif defined(WASP_PLATFORM_ANDROID)
+constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_ANDROID;
+#define WASP_TF_SURFACE_TEXT "WASP_SURFACE_ANDROID (ANativeWindow*)"
+#elif defined(WASP_PLATFORM_IOS)
+constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_UIKIT;
+#define WASP_TF_SURFACE_TEXT "WASP_SURFACE_UIKIT (UIView* backed by a CAMetalLayer)"
+#elif defined(WASP_PLATFORM_MACOS)
+constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_COCOA;
+#define WASP_TF_SURFACE_TEXT "WASP_SURFACE_COCOA (NSView* backed by a CAMetalLayer)"
+#endif
 constexpr u32 kMaxInstancesPerFrame = 16384;
+
+// TheForge reset requests that mean "the device is gone or changed": rebuild it.
+// TheForge reports device loss and GPU mode switches only on Windows.
+#if defined(_WINDOWS)
+constexpr unsigned kRecreateDeviceResets = RESET_TYPE_DEVICE_LOST | RESET_TYPE_GRAPHIC_CARD_SWITCH | RESET_TYPE_GPU_MODE_SWITCH;
+#else
+constexpr unsigned kRecreateDeviceResets = RESET_TYPE_GRAPHIC_CARD_SWITCH;
+#endif
+
+RenderTargetBarrier Transition(RenderTarget* target, ResourceState from, ResourceState to) {
+    RenderTargetBarrier barrier = {};
+    barrier.pRenderTarget = target;
+    barrier.mCurrentState = from;
+    barrier.mNewState = to;
+    return barrier;
+}
 
 struct Vertex {
     f32 position[3];
@@ -194,14 +232,31 @@ void ForwardLog(LogLevel level, const char* message) {
 }
 
 bool AcquireForge(const char* appName) {
-    if (g_forgeUsers++ > 0) return true;
+    if (g_forgeUsers > 0) {
+        ++g_forgeUsers;
+        return true;
+    }
     if (!initMemAlloc(appName)) return false;
 
     FileSystemInitDesc fsDesc = {};
     fsDesc.pAppName = appName;
+#if defined(WASP_PLATFORM_ANDROID)
+    // Data comes from the APK's assets; PathStatement.txt there (from
+    // Engine/Config/PathStatement.Android.txt) maps TheForge's directories.
+    fsDesc.pPlatformData = platform::AndroidActivity();
+    if (!fsDesc.pPlatformData) {
+        WASP_LOG_ERROR("TheForge on Android needs the app's ANativeActivity: call wasp_android_set_activity before wasp_engine_create");
+        exitMemAlloc();
+        return false;
+    }
+#else
     fsDesc.mIsTool = true; // no PathStatement.txt: Wasp sets resource directories itself
-    if (!initFileSystem(&fsDesc)) return false;
-
+#endif
+    if (!initFileSystem(&fsDesc)) {
+        exitMemAlloc();
+        return false;
+    }
+#if !defined(WASP_PLATFORM_ANDROID)
     // Everything TheForge loads lives next to the Wasp3D binary (see WaspTheForge.cmake).
     const std::string dir = DynamicLibrary::ThisModuleDirectory();
 #if defined(WASP_THEFORGE_API_VULKAN)
@@ -216,6 +271,7 @@ bool AcquireForge(const char* appName) {
         const auto directory = static_cast<ResourceDirectory>(rd);
         fsSetPathForResourceDir(pSystemFileIO, directory, directory == RD_SHADER_BINARIES ? shaders.c_str() : dir.c_str());
     }
+#endif
 
     // TheForge always echoes its log to stdout and the debugger (v1.63 has no
     // switch), so only problems are forwarded to Wasp's log, where host log
@@ -223,6 +279,7 @@ bool AcquireForge(const char* appName) {
     initLog(nullptr, static_cast<::LogLevel>(eINFO | eWARNING | eERROR));
     addLogCallback("wasp-error", eERROR, nullptr, [](void*, const char* m) { ForwardLog(LogLevel::Error, m); }, nullptr, nullptr);
     addLogCallback("wasp-warning", eWARNING, nullptr, [](void*, const char* m) { ForwardLog(LogLevel::Warning, m); }, nullptr, nullptr);
+    ++g_forgeUsers;
     return true;
 }
 
@@ -267,12 +324,21 @@ public:
         RemoveSurfaceResources();
         m_hasSurface = false;
         if (!desc || desc->type == WASP_SURFACE_NONE) return Result::Ok();
-        if (desc->type != WASP_SURFACE_WIN32 || !desc->window)
-            return {ErrorCode::NotSupported, "the TheForge backend on Windows needs a WASP_SURFACE_WIN32 surface with a window"};
+        if (desc->type != kSurfaceType || !desc->window)
+            return {ErrorCode::NotSupported, "this TheForge build presents to " WASP_TF_SURFACE_TEXT " surfaces only, with a non-null window"};
 
         m_window = {};
+#if defined(WASP_PLATFORM_WINDOWS)
         m_window.type = WINDOW_HANDLE_TYPE_WIN32;
         m_window.window = static_cast<HWND>(desc->window);
+#elif defined(WASP_PLATFORM_ANDROID)
+        m_window.type = WINDOW_HANDLE_TYPE_ANDROID;
+        m_window.window = static_cast<ANativeWindow*>(desc->window);
+        m_window.activity = static_cast<ANativeActivity*>(platform::AndroidActivity());
+        waspSetForgeAndroidWindow(m_window); // frame pacing (Swappy) needs the activity
+#else
+        m_window.window = desc->window; // NSView* / UIView*; TheForge uses its CAMetalLayer
+#endif
         m_vsync = desc->vsync != 0;
         m_hasSurface = true;
         return ResizeSurface(desc->width, desc->height);
@@ -295,11 +361,11 @@ public:
         stats.frameIndex = m_stats.frameIndex + 1;
         CollectFrame(scenes, stats);
 
-        unsigned reset = waspTakeForgeResetRequest();
+        bool recreateDevice = (waspTakeForgeResetRequest() & kRecreateDeviceResets) != 0;
 #if defined(WASP_DEBUG)
-        if (m_simulateDeviceLostAt != 0 && stats.frameIndex == m_simulateDeviceLostAt) reset |= RESET_TYPE_DEVICE_LOST;
+        if (m_simulateDeviceLostAt != 0 && stats.frameIndex == m_simulateDeviceLostAt) recreateDevice = true;
 #endif
-        if (reset & (RESET_TYPE_DEVICE_LOST | RESET_TYPE_GRAPHIC_CARD_SWITCH | RESET_TYPE_GPU_MODE_SWITCH)) {
+        if (recreateDevice) {
             if (Result r = RecoverDevice(); !r.IsOk()) WASP_LOG_ERROR("TheForge: renderer recovery failed: %s", r.Message());
             ++m_stats.deviceResets;
         }
@@ -624,7 +690,7 @@ private:
         Cmd* cmd = elem.pCmds[0];
         beginCmd(cmd);
 
-        RenderTargetBarrier barrier = {target, RESOURCE_STATE_PRESENT, RESOURCE_STATE_RENDER_TARGET};
+        RenderTargetBarrier barrier = Transition(target, RESOURCE_STATE_PRESENT, RESOURCE_STATE_RENDER_TARGET);
         cmdResourceBarrier(cmd, 0, nullptr, 0, nullptr, 1, &barrier);
 
         // One pass per camera (priority order). The first clears color; every pass clears depth.
@@ -662,7 +728,7 @@ private:
             cmdBindRenderTargets(cmd, nullptr);
         }
 
-        barrier = {target, RESOURCE_STATE_RENDER_TARGET, RESOURCE_STATE_PRESENT};
+        barrier = Transition(target, RESOURCE_STATE_RENDER_TARGET, RESOURCE_STATE_PRESENT);
         cmdResourceBarrier(cmd, 0, nullptr, 0, nullptr, 1, &barrier);
         endCmd(cmd);
 

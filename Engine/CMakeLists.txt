@@ -19,6 +19,7 @@ set(WASP3D_SOURCES
     Source/Objects/BuiltinTypes.Methods.cpp
     Source/Platform/DynamicLibrary.cpp
     Source/Platform/Environment.cpp
+    Source/Platform/PlatformContext.cpp
     Source/Reflection/TypeRegistry.cpp
     Source/Render/Null/NullRenderBackend.cpp
     Source/Render/RenderBackendFactory.cpp
@@ -53,8 +54,10 @@ if(WASP_WITH_THEFORGE)
     target_sources(Wasp3D PRIVATE
         Source/Render/TheForge/TheForgeRenderBackend.cpp
         Source/Render/TheForge/TheForgeRenderBackend.h)
+    wasp_theforge_source_properties(Source/Render/TheForge/TheForgeRenderBackend.cpp) # Objective-C++ on Apple
     target_link_libraries(Wasp3D PRIVATE Wasp::TheForge)
-    # Engine shaders and TheForge runtime files land next to Wasp3D.
+    # Engine shaders and TheForge runtime files: next to Wasp3D (desktop) or in
+    # <build>/assets for the APK (Android).
     wasp_add_fsl_shaders(Wasp3D LIST "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/shaders.list"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.vert.fsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.frag.fsl")

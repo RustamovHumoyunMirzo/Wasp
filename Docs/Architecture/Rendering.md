@@ -9,7 +9,10 @@ creation (`WaspEngineDesc.renderBackend`):
 | Backend | Status | Use |
 |---|---|---|
 | `Null` | done | tests, servers, tools; runs the same scene extraction as GPU backends, never presents |
-| `TheForge` | **Windows: Direct3D 12 and Vulkan, done (M1)**. Linux/Android (Vulkan) and macOS/iOS (Metal): next | games, editor viewports |
+| `TheForge` | **Windows: Direct3D 12 and Vulkan, done and tested (M1)**. Android arm64 (Vulkan): cross-built, not run yet. macOS / iOS (Metal): written, not built yet (needs a Mac). Linux (Vulkan): next | games, editor viewports |
+
+TheForge v1.63 has no OpenGL, OpenGL ES or Direct3D 11 renderer, so Wasp has none
+([ADR 0010](../Decisions/0010-theforge-on-android-and-apple.md)).
 
 The core never includes TheForge headers. Everything TheForge-specific lives in
 `Engine/Source/Render/TheForge/` and `cmake/WaspTheForge.cmake`.
@@ -22,7 +25,7 @@ surface through the C ABI:
 
 ```c
 WaspRenderSurfaceDesc s = {0};
-s.type = WASP_SURFACE_WIN32;   /* XLIB, WAYLAND, COCOA, ANDROID, UIKIT reserved */
+s.type = WASP_SURFACE_WIN32;   /* ANDROID, COCOA, UIKIT on those platforms; XLIB, WAYLAND reserved */
 s.window = hwnd;
 s.width = 1280; s.height = 720; s.vsync = 1;
 wasp_engine_set_render_surface(engine, &s);   /* NULL detaches */
@@ -35,15 +38,30 @@ Without a surface the backend still runs scene extraction, so stats work headles
 The `Null` backend accepts any surface and never presents.
 `Samples/HelloWaspWindow` is the reference host (pure C, Win32).
 
+| Platform | Surface | `window` | Also needed |
+|---|---|---|---|
+| Windows | `WASP_SURFACE_WIN32` | `HWND` | – |
+| Android | `WASP_SURFACE_ANDROID` | `ANativeWindow*` | `wasp_android_set_activity(activity)` **before** `wasp_engine_create`; package `<build>/assets` as APK assets |
+| macOS | `WASP_SURFACE_COCOA` | `NSView*` whose layer is a `CAMetalLayer` (e.g. `MTKView`) | – |
+| iOS | `WASP_SURFACE_UIKIT` | `UIView*` whose `layerClass` is `CAMetalLayer` | – |
+
+A build accepts only its platform's surface type; anything else returns
+`WASP_ERROR_NOT_SUPPORTED`.
+
 ## Graphics API selection
 
 TheForge v1.63 compiles one API per binary, so the API is a build option
 ([ADR 0009](../Decisions/0009-graphics-api-chosen-at-build-time.md)):
-`WASP_THEFORGE_API=D3D12` (default, preset `windows-msvc`) or `VULKAN` (preset
-`windows-msvc-vulkan`). The backend source is shared; API-specific lines sit in
-`#if defined(WASP_THEFORGE_API_VULKAN)` blocks. `wasp_engine_renderer_name`
-reports which one is running. FSL shaders are compiled for the selected API
-(`CompiledShaders/DIRECT3D12` or `CompiledShaders/VULKAN`).
+
+| Platform | `WASP_THEFORGE_API` | Presets | Shaders (`CompiledShaders/…`) |
+|---|---|---|---|
+| Windows | `D3D12` (default) or `VULKAN` | `windows-msvc`, `windows-msvc-vulkan` | `DIRECT3D12`, `VULKAN` |
+| Android (arm64-v8a only) | `VULKAN` | `android-arm64-theforge` | `ANDROID_VULKAN` |
+| macOS / iOS | `METAL` | `macos-xcode-metal`, `ios-xcode-metal` | `MACOS`, `IOS` |
+
+The backend source is shared. API- and platform-specific lines sit in
+`#if defined(WASP_THEFORGE_API_*)` / `WASP_PLATFORM_*` blocks.
+`wasp_engine_renderer_name` reports which API is running.
 
 Vulkan needs no SDK: TheForge bundles the headers, volk (loads the system
 `vulkan-1.dll` at runtime) and `glslangValidator`. In debug builds TheForge
@@ -61,6 +79,34 @@ recoveries. If recreation fails, frames are skipped and an error is logged.
 
 Debug builds can simulate it: `WASP_SIMULATE_DEVICE_LOST_AT_FRAME=N` forces
 recovery at frame N (used by the `HelloWaspWindowRecoversDevice` test).
+TheForge reports device loss only on Windows. On other platforms the backend
+rebuilds the device when TheForge requests a GPU switch.
+
+## Android
+
+- Host: call `wasp_android_set_activity(ANativeActivity*)` before
+  `wasp_engine_create`, then attach the `ANativeWindow*` as a surface. Detach it
+  in `onNativeWindowDestroyed` and attach it again when the window comes back.
+- The build stages `<build>/assets` for the APK: `PathStatement.txt` (from
+  `Engine/Config/PathStatement.Android.txt`, which maps TheForge's resource
+  directories), `CompiledShaders/ANDROID_VULKAN/`, and `GPUConfig/gpu.data` and
+  `gpu.cfg`. Package that folder as the APK's assets, and the `.so` files
+  (including the debug validation layer) as its native libraries.
+- TheForge's Vulkan renderer uses Android Frame Pacing (Swappy, linked
+  statically). `TheForgeOSShim.cpp` provides the `gWindow` / `AndroidAttachToCurrentThread`
+  that Swappy setup reads.
+- Only arm64-v8a: TheForge has no Android x86_64 renderer, so the x86_64 emulator
+  build (`android-x86_64`) uses the Null renderer.
+
+## Apple (Metal)
+
+- `IGraphics.h` contains Metal types, so TheForge's renderer, `TheForgeOSShim.cpp`
+  and `TheForgeRenderBackend.cpp` compile as Objective-C++ with ARC
+  (`wasp_theforge_source_properties` in `WaspTheForge.cmake`).
+- Shaders compile with `xcrun metal` at build time, so they need Xcode. The FSL to
+  Metal translation itself was checked on Windows.
+- TheForge's time functions live in its Apple app framework. The shim
+  re-implements them.
 
 ## What the TheForge backend draws (M1)
 
@@ -97,10 +143,11 @@ double-buffered.
   TheForge's `PRE_BUILD` script is **not** needed: the shader compiler, its
   embedded Python and DXC are part of the checkout.
 - `cmake/WaspTheForge.cmake` builds the static library `Wasp::TheForge` from an
-  explicit source list (utilities, OS layer without the app framework, D3D12
-  renderer for the selected API, resource loader), following
-  `Examples_3/Unit_Tests/PC_VS2019/Libraries/{OS,Renderer}/*.vcxproj`. When
-  updating the TheForge tag, re-check those lists.
+  explicit source list (utilities, the platform's OS layer without the app
+  framework, the renderer for the selected API, resource loader), following
+  TheForge's own projects: `Examples_3/Unit_Tests/PC_VS2019/Libraries`,
+  `Android_VS2019/Libraries` and `macOS_Xcode/The-Forge`. When updating the
+  TheForge tag, re-check those lists.
 - **Config without forking**: at configure time the module copies
   `Common_3/Application/Config.h` to `<build>/TheForge/WaspForgeConfig.h`,
   disables subsystems Wasp does not use (UI, fonts, Lua, profiler, zip FS, …),
@@ -109,11 +156,13 @@ double-buffered.
 - Windows SDK 10.0.26100 defines three IIDs that TheForge also defines; the module
   renames TheForge's copies (`WaspTF_IID_*`) inside its own library.
 - **Shaders**: `wasp_add_fsl_shaders(<target> LIST shaders.list)` runs TheForge's
-  FSL compiler (with TheForge's embedded Python 3.6) at build time and writes
-  `CompiledShaders/<API>/*` next to the binaries. Add a shader by adding a
+  FSL compiler at build time and writes `CompiledShaders/<API>/*` into the data
+  folder (next to the binaries, or `<build>/assets` on Android). On Windows hosts
+  it uses TheForge's embedded Python 3.6; on other hosts a system Python 3. Add a shader by adding a
   `#vert`/`#frag` entry to `Engine/Shaders/FSL/shaders.list` and the `.fsl` file to
   the `DEPENDS` list in `Engine/CMakeLists.txt`.
-- **Runtime files** next to the binaries (copied by `wasp_copy_theforge_runtime`):
+- **Runtime files** (copied by `wasp_copy_theforge_runtime`; on Android the data
+  goes to `<build>/assets` instead, see above). On Windows, next to the binaries:
   `CompiledShaders/`, `gpu.data` (TheForge's GPU database), `gpu.cfg` (Wasp's GPU
   selection rules, `Engine/Config/gpu.cfg`: prefers the GPU with the higher preset,
   usually the discrete one), `amd_ags_x64.dll`; for D3D12 also `dxcompiler.dll` and
@@ -144,13 +193,13 @@ version line in the log and no PIX capture markers. See `Docs/ThirdParty.md`.
 
 ## Next (rest of M1)
 
-1. Linux (Vulkan; `WASP_SURFACE_XLIB` / `WAYLAND`): add TheForge's Linux OS sources
-   (`OS/Linux`, `UnixFileSystem.c`, …) and `lin_gpu.data` to `WaspTheForge.cmake`,
-   and a surface branch in the backend. Needs a Linux machine or CI to verify.
-2. Android (Vulkan; `WASP_SURFACE_ANDROID`): same, plus TheForge's Android OS layer
-   and the NDK preset.
-3. Metal on macOS / iOS (`COCOA` / `UIKIT`), using TheForge's Xcode projects as the
-   source-list reference.
+1. Run Android on an arm64 device or emulator image: an Android host sample
+   (NativeActivity + Gradle packaging of `assets/` and the `.so` files).
+2. Build and run on a Mac (macOS and iOS presets), plus Cocoa / UIKit host samples.
+3. Linux (Vulkan; `WASP_SURFACE_XLIB` / `WAYLAND`): add TheForge's Linux OS sources
+   (`OS/Linux`, `UnixFileSystem.c`, …) and `steamdeck_gpu.data` (TheForge ships no
+   other Linux GPU database), and a surface branch in the backend. Needs a Linux
+   machine or CI to verify.
 
 ## Later
 

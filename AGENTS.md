@@ -19,9 +19,11 @@ Engineering view of it: [`Docs/Architecture/ObjectModel.md`](Docs/Architecture/O
 - **Any object may parent any other.** Only cycles are rejected.
 
 Runtime = `Wasp3D` shared library (`Wasp3D.dll` / `.so` / `.dylib`). Rendering
-uses **TheForge** (`ThirdParty/TheForge`, git submodule pinned to v1.63): on
-Windows/MSVC the backend runs on Direct3D 12 or Vulkan (one per build,
-`WASP_THEFORGE_API`); Linux/Android (Vulkan) and Apple (Metal) are next (M1).
+uses **TheForge** (`ThirdParty/TheForge`, git submodule pinned to v1.63), one
+graphics API per build (`WASP_THEFORGE_API`): Direct3D 12 or Vulkan on
+Windows/MSVC (tested), Vulkan on Android arm64 (cross-built, not run yet), Metal
+on macOS/iOS (written, not built yet). Linux (Vulkan) is next. TheForge has no
+OpenGL or D3D11 renderer.
 The host owns windows and passes a surface to the engine (ADR 0007).
 **Platforms** ([details](Docs/Architecture/Platforms.md)):
 
@@ -65,6 +67,10 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug            # includes the `gpu`-labelled HelloWaspWindow tests
 cmake --preset windows-msvc-vulkan           # same three steps for Vulkan
 ```
+
+Android (needs `ANDROID_NDK_HOME`; cross-build only, nothing runs on Windows):
+`cmake --preset android-arm64-theforge` + `cmake --build --preset android-arm64-theforge`.
+Apple presets (`macos-xcode-metal`, `ios-xcode-metal`) need a Mac.
 
 Warnings are errors (`WASP_WARNINGS_AS_ERRORS=ON`). Fix them, do not silence them
 (TheForge's own sources are exempt). On this Windows machine both MinGW g++ 15

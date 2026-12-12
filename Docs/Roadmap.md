@@ -21,8 +21,11 @@
 - [x] Proprietary vendor libraries (NVAPI, PIX) replaced by stubs; license check documented
 - [x] Vulkan backend on Windows (`WASP_THEFORGE_API=VULKAN`, ADR 0009), validated with the Khronos layer
 - [x] Device-lost recovery (renderer recreated in place; debug simulation hook + GPU test)
-- [ ] Linux (Vulkan) and Android (Vulkan) runtime builds: OS source lists, surfaces
-- [ ] macOS and iOS (Metal) backends and runtime builds
+- [x] Android arm64 (Vulkan) backend: OS layer, APK asset staging, `wasp_android_set_activity` (ADR 0010); cross-built, 0 warnings
+- [x] macOS / iOS (Metal) backend: source lists, Objective-C++ build, Cocoa/UIKit surfaces, presets; FSL to Metal translation checked
+- [ ] Run Android on an arm64 device or emulator image; Android host sample (NativeActivity + Gradle)
+- [ ] Build and run on a Mac (macOS and iOS); Cocoa / UIKit host samples
+- [ ] Linux (Vulkan): OS source list, Xlib / Wayland surfaces
 
 ## M2: Assets and serialization
 - [ ] Reflection-driven scene serialization (text format for diffs + binary for runtime)

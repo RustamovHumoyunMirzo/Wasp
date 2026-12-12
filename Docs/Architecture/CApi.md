@@ -15,7 +15,8 @@ interface** of Wasp3D.
   owner changes.
 - Main-thread only (for now).
 - The engine never owns windows: hosts attach a native surface with
-  `wasp_engine_set_render_surface` (see `Docs/Architecture/Rendering.md`).
+  `wasp_engine_set_render_surface` (see `Docs/Architecture/Rendering.md`). On
+  Android, call `wasp_android_set_activity` before `wasp_engine_create`.
 
 ## Stability rules
 

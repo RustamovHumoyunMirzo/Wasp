@@ -10,7 +10,7 @@ Add a row whenever a dependency is added, updated or removed.
 TheForge bundles its own third-party code under `ThirdParty/TheForge/Common_3/*/ThirdParty`.
 Before linking any of it into Wasp, check its license here.
 
-## TheForge's bundled components, as Wasp uses them (Windows: D3D12 and Vulkan)
+## TheForge's bundled components, as Wasp uses them (Windows: D3D12 and Vulkan; Android: Vulkan; Apple: Metal)
 
 | Component | License | How Wasp uses it |
 |---|---|---|
@@ -27,6 +27,10 @@ Before linking any of it into Wasp, check its license here.
 | Vulkan headers | Apache-2.0 (or MIT) | compile time |
 | Khronos validation layer (`VkLayer_khronos_validation.dll/.json`) | Apache-2.0 | copied next to the binaries in Vulkan builds; loaded in debug builds |
 | glslangValidator | BSD-3-Clause / Apache-2.0 family | build time only (Vulkan shaders) |
+| Android Frame Pacing (Swappy, `agdk/libs/.../libswappy_static.a`, Google AGDK) | Apache-2.0 (`agdk/LICENSE`) | linked statically into `Wasp3D.so` (Android); TheForge's Vulkan renderer requires it |
+| Khronos validation layer for Android (`libVkLayer_khronos_validation.so`) | Apache-2.0 | copied next to `Wasp3D.so` (Android builds); loaded in debug builds |
+| NDK `android_native_app_glue.h` | Apache-2.0 | compile time only (TheForge's OS header includes it) |
+| Apple frameworks (Metal, MetalKit, QuartzCore, …) | system libraries | linked on macOS / iOS (system-library exception) |
 | Python 3.6 embeddable (`Tools/python-3.6.0-embed-amd64`), FSL compiler | PSF / Apache-2.0 | build time only |
 
 Build-time only (not distributed): CMake, Ninja, the C/C++ toolchain. MinGW

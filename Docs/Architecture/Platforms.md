@@ -74,4 +74,6 @@ unless every copyright holder grants an additional permission. See
 |---|---|
 | Windows (MinGW, shared + static) | ✅ builds, tests pass |
 | Windows (MSVC 14.50, Debug + Release) | ✅ builds with the TheForge backend on D3D12 and on Vulkan; tests pass; `HelloWaspWindow` renders, presents and survives a simulated device loss (D3D12 debug layer and Vulkan validation layer: no errors) |
-| Linux, macOS, Android, iOS | ⏳ presets exist; not built yet (needs CI or hosts) |
+| Android (NDK r27 clang, arm64-v8a + x86_64, Debug) | ✅ cross-built on Windows with 0 warnings: runtime, script plugin, tests and `HelloWasp`; arm64 also with the TheForge Vulkan backend (`android-arm64-theforge`, shaders compiled, assets staged). ⏳ not yet run on a device or emulator |
+| macOS, iOS | ⏳ Metal backend and presets written; not built yet (needs a Mac). FSL to Metal translation checked on Windows |
+| Linux | ⏳ presets exist; not built yet (needs CI or a host) |
