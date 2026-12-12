@@ -36,7 +36,8 @@
 - [x] PNG/JPEG textures via TheForge's bundled stb_image (ADR 0016)
 - [x] Audio clips (WAV, own decoder) and fonts (TTF/OTF via TheForge's stb_truetype, glyph atlas, text measuring) (ADR 0017)
 - [x] glTF 2.0 meshes (`.gltf`/`.glb`), own JSON parser and importer (ADR 0018)
-- [ ] glTF materials/textures (needs material slots) and node hierarchies as prefabs
+- [x] Prefabs (ADR 0019): `.wprefab` and glTF sources, linked instances, diff-based overrides, nesting, variants, apply/revert/unpack, live propagation on reload, C ABI
+- [ ] glTF materials/textures (needs material slots)
 - [ ] Asset pipeline: import and cook (binary meshes, text to binary scenes)
 
 ## M3: First real scripting language

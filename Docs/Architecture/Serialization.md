@@ -50,6 +50,9 @@ Rules:
   not loaded).
 - `LoadSceneText(scene, text, parent)` appends to a scene. With a parent object,
   the loaded roots become its children.
+- **Version 2** adds prefab instances (`instance "<path>"` blocks holding only
+  overrides; grammar in [Prefabs](Prefabs.md)). The writer emits version 1 when
+  the scene has no instances; both versions load.
 
 ## API
 
@@ -71,6 +74,7 @@ Same data and rules for shipped games ([ADR 0012](../Decisions/0012-scene-binary
 `load_binary` / `save_binary_file`. `LoadSceneFile` and `wasp_scene_load_file`
 read both formats (binary files start with `WSCB`). Both formats share the
 same rules for which fields and objects are saved (`SerializationCommon.h`).
+Prefab instances are stored expanded, without their link.
 
 ## Making a field non-persistent
 
@@ -80,5 +84,4 @@ Read-only fields are never saved, because they cannot be restored.
 ## Next
 
 - Asset references (`MeshObject::mesh`, …) resolved by the resource system.
-- Persistent object GUIDs for references between scenes and prefab overrides
-  (format version 2).
+- Persistent object GUIDs for references between scenes.

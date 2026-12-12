@@ -19,6 +19,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -27,6 +28,15 @@ namespace wasp {
 
 class Engine;
 struct BehaviorInfo;
+struct PrefabAsset;
+
+// Bookkeeping of one prefab instance, keyed by its root object.
+struct PrefabInstanceInfo {
+    std::string prefab;                        // normalized prefab path
+    u32 handleIndex = 0, handleGeneration = 0; // ResourceHandle<PrefabAsset>
+    std::shared_ptr<const PrefabAsset> synced; // the prefab data the instance was last built or synced from
+    u32 revision = 0;                          // resource revision of 'synced'
+};
 
 class WASP_API Scene : NonCopyable {
 public:
@@ -97,6 +107,14 @@ public:
     void Update(float deltaSeconds);
     void UpdateTransforms();
 
+    // Prefab instances (<Wasp3D/Prefab/Prefab.h> has the operations).
+    PrefabInstanceInfo* PrefabInstance(ObjectId root);
+    const PrefabInstanceInfo* PrefabInstance(ObjectId root) const;
+    void SetPrefabInstance(ObjectId root, PrefabInstanceInfo info);
+    void ClearPrefabInstance(ObjectId root);
+    // Roots of live instances, in creation order.
+    std::vector<ObjectId> PrefabInstanceRoots() const;
+
 private:
     struct Pool {
         const TypeInfo* type = nullptr;
@@ -138,6 +156,8 @@ private:
     std::vector<ObjectId> m_pendingDestroy;
     std::vector<u32> m_pendingBehaviorRemovals;
     std::vector<std::pair<u32, const Mat4*>> m_transformStack;
+    std::unordered_map<ObjectId, PrefabInstanceInfo> m_prefabInstances;
+    std::vector<ObjectId> m_prefabInstanceOrder;
     ObjectId m_firstRoot;
     ObjectId m_lastRoot;
     u32 m_aliveCount = 0;

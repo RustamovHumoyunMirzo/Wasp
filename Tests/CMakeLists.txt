@@ -13,7 +13,8 @@ wasp_add_test(WaspTests SOURCES
     TestGameModules.cpp
     TestResources.cpp
     TestAudioAndFonts.cpp
-    TestGltf.cpp)
+    TestGltf.cpp
+    TestPrefabs.cpp)
 
 # Native game module used by TestGameModules.cpp: loaded from the bin folder in
 # shared builds, linked in static builds.

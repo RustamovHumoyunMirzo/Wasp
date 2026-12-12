@@ -37,6 +37,11 @@ directory are refused (`INVALID_ARGUMENT`).
 - `EngineConfig::asyncResourceLoading = false` (or `SetAsyncLoading(false)`)
   makes requests synchronous. `WaitForAll()` / `PendingCount()` are for loading screens.
 - The engine's log sink may be called from the loader thread (calls are serialized).
+- A resource may read other files (a prefab its nested prefabs, a `.gltf` its
+  buffers). They are recorded as **dependencies**: `Reload` of one of them
+  reloads every resource that depends on it, transitively.
+- **Path fragments**: `"a.glb#mesh=N"` loads only mesh N of a glTF file, without
+  node transforms (used by glTF prefabs).
 
 ## Formats
 
@@ -51,6 +56,8 @@ directory are refused (`INVALID_ARGUMENT`).
   TEXCOORD_0 are optional; flat normals otherwise. Materials, skins, morph
   targets, animation, sparse accessors and required extensions (Draco,
   meshopt) are not supported yet.
+- **Prefab** (`.wprefab`, `.gltf`, `.glb`): flattened `PrefabAsset`, see
+  [Prefabs](Prefabs.md).
 - **TGA** (own decoder): true-color 24/32-bit and 8-bit grayscale, uncompressed
   or RLE, any origin. **PNG / JPEG**: through TheForge's bundled `stb_image`
   ([ADR 0016](../Decisions/0016-stb-image-for-png-jpeg.md)). Images are at most
@@ -93,4 +100,4 @@ headless runs report bad ones.
 
 Compressed audio and streaming (with the audio system); kerning, shaping and
 SDF text (with the GUI system); materials as reflected, inspectable objects;
-glTF materials and node hierarchies as prefabs; asset import and cooking.
+glTF materials; asset import and cooking.

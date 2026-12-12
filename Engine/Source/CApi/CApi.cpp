@@ -4,6 +4,7 @@
 // Every function validates its inputs and never lets a C++ failure escape:
 // errors become WaspResult + wasp_last_error().
 #include <Wasp3D/Core/Log.h>
+#include <Wasp3D/Prefab/Prefab.h>
 #include <Wasp3D/Runtime/Engine.h>
 #include <Wasp3D/Scene/Scene.h>
 #include <Wasp3D/Serialization/SceneBinary.h>
@@ -433,6 +434,43 @@ const char* wasp_behavior_name(const WaspBehaviorType* behavior) { return behavi
 const char* wasp_behavior_language(const WaspBehaviorType* behavior) {
     return behavior ? FromC(behavior)->language.c_str() : nullptr;
 }
+WaspResult wasp_prefab_instantiate(WaspScene* scene, const char* path, WaspObjectId parent, WaspObjectId* outRoot) {
+    WASP_CHECK_ARG(scene && path && outRoot);
+    *outRoot = WASP_NULL_OBJECT;
+    ObjectId root;
+    if (Result r = InstantiatePrefab(*FromC(scene), path, Id(parent), root); !r.IsOk()) return Report(r);
+    *outRoot = root.Pack();
+    return WASP_OK;
+}
+
+WaspResult wasp_prefab_create(WaspScene* scene, WaspObjectId root, const char* path) {
+    WASP_CHECK_ARG(scene && path);
+    return Report(CreatePrefab(*FromC(scene), Id(root), path));
+}
+
+WaspResult wasp_prefab_apply(WaspScene* scene, WaspObjectId instanceRoot) {
+    WASP_CHECK_ARG(scene);
+    return Report(ApplyPrefabInstance(*FromC(scene), Id(instanceRoot)));
+}
+
+WaspResult wasp_prefab_revert(WaspScene* scene, WaspObjectId object, const char* field) {
+    WASP_CHECK_ARG(scene);
+    return Report(RevertPrefabOverride(*FromC(scene), Id(object), field ? field : ""));
+}
+
+WaspResult wasp_prefab_unpack(WaspScene* scene, WaspObjectId instanceRoot) {
+    WASP_CHECK_ARG(scene);
+    return Report(UnpackPrefabInstance(*FromC(scene), Id(instanceRoot)));
+}
+
+WaspObjectId wasp_prefab_instance_root(const WaspScene* scene, WaspObjectId object) {
+    return scene ? PrefabInstanceRootOf(*FromC(scene), Id(object)).Pack() : WASP_NULL_OBJECT;
+}
+
+int wasp_prefab_is_override(const WaspScene* scene, WaspObjectId object, const char* field) {
+    return scene && field && IsPrefabOverride(*FromC(scene), Id(object), field) ? 1 : 0;
+}
+
 int wasp_behavior_can_attach(const WaspBehaviorType* behavior, const WaspType* type) {
     return behavior && type && CanAttach(*FromC(behavior), *FromC(type)) ? 1 : 0;
 }

@@ -43,7 +43,7 @@ namespace wasp {
 
 class Scene;
 
-constexpr int kSceneTextVersion = 1;
+constexpr int kSceneTextVersion = 2; // 2 adds prefab instances (ADR 0019); 1 is still read
 
 // Appends the scene (all live objects, hierarchy, behaviors) to 'out'.
 WASP_API Result SaveSceneText(const Scene& scene, std::string& out);

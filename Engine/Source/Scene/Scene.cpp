@@ -42,6 +42,34 @@ const ObjectRecord* Scene::Record(ObjectId id) const { return Resolve(id); }
 ObjectRecord* Scene::Record(ObjectId id) { return Resolve(id); }
 bool Scene::IsAlive(ObjectId id) const { return Resolve(id) != nullptr; }
 
+// ---- prefab instances -----------------------------------------------------
+
+PrefabInstanceInfo* Scene::PrefabInstance(ObjectId root) {
+    auto it = m_prefabInstances.find(root);
+    return it != m_prefabInstances.end() && IsAlive(root) ? &it->second : nullptr;
+}
+
+const PrefabInstanceInfo* Scene::PrefabInstance(ObjectId root) const {
+    auto it = m_prefabInstances.find(root);
+    return it != m_prefabInstances.end() && IsAlive(root) ? &it->second : nullptr;
+}
+
+void Scene::SetPrefabInstance(ObjectId root, PrefabInstanceInfo info) {
+    if (!IsAlive(root)) return;
+    if (m_prefabInstances.insert_or_assign(root, std::move(info)).second) m_prefabInstanceOrder.push_back(root);
+}
+
+void Scene::ClearPrefabInstance(ObjectId root) {
+    if (m_prefabInstances.erase(root)) m_prefabInstanceOrder.erase(std::find(m_prefabInstanceOrder.begin(), m_prefabInstanceOrder.end(), root));
+}
+
+std::vector<ObjectId> Scene::PrefabInstanceRoots() const {
+    std::vector<ObjectId> roots;
+    for (ObjectId root : m_prefabInstanceOrder)
+        if (IsAlive(root)) roots.push_back(root);
+    return roots;
+}
+
 void* Scene::NativeData(ObjectId id) {
     ObjectRecord* rec = Resolve(id);
     if (!rec || !rec->type->HasNativeData()) return nullptr;
@@ -146,6 +174,7 @@ void Scene::DestroyImmediate(ObjectId id) {
     for (auto it = slots.rbegin(); it != slots.rend(); ++it) DestroyBehaviorSlot(*it);
 
     Unlink(id);
+    ClearPrefabInstance(id);
     ObjectRecord* rec = Resolve(id);
     if (rec->type->HasNativeData()) PoolRemove(*rec->type, rec->nativeIndex);
     rec->alive = false;

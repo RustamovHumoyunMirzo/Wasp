@@ -29,6 +29,9 @@ set(WASP3D_SOURCES
     Source/Resources/FontLoader.cpp
     Source/Resources/GltfLoader.cpp
     Source/Resources/Json.cpp
+    Source/Prefab/Prefab.cpp
+    Source/Prefab/PrefabFlatten.cpp
+    Source/Prefab/PrefabLive.cpp
     Source/Resources/MaterialLoader.cpp
     Source/Resources/ObjLoader.cpp
     Source/Resources/ResourceManager.cpp
@@ -39,7 +42,9 @@ set(WASP3D_SOURCES
     Source/Scene/Scene.cpp
     Source/Scripting/ScriptHost.cpp
     Source/Serialization/SceneBinary.cpp
+    Source/Serialization/SceneDocument.cpp
     Source/Serialization/SceneText.cpp
+    Source/Serialization/TextValue.cpp
     Source/TBA/BehaviorRegistry.cpp
 )
 

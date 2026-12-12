@@ -35,6 +35,10 @@ struct ObjectRecord {
     ObjectId nextSibling;
     Mat4 world;
     std::vector<u32> behaviors; // behavior slot indices, in attach order
+
+    // --- prefab link (Docs/Architecture/Prefabs.md) ---
+    ObjectId prefabInstance; // root object of the prefab instance this object came from; invalid if none
+    std::string prefabNode;  // its node path in that prefab ("3", "4/2")
 };
 
 } // namespace wasp

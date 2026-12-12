@@ -11,7 +11,8 @@
 //                           absolute paths and ".." that leave it are refused
 //
 // Kinds: MeshAsset (.obj), TextureAsset (.tga .png .jpg), MaterialAsset (.wmat),
-// AudioClipAsset (.wav), FontAsset (.ttf .otf).
+// AudioClipAsset (.wav), FontAsset (.ttf .otf), PrefabAsset (.wprefab .gltf .glb).
+// A path may name a part of a file after '#': "Meshes/a.glb#mesh=2" is one glTF mesh.
 // Each path is loaded at most once per kind. Request() is asynchronous (a
 // background thread reads and decodes; Update() publishes results on the
 // engine thread, called by Engine::Tick); Load() is synchronous. A failed load
@@ -20,6 +21,7 @@
 #include <Wasp3D/Core/Math.h>
 #include <Wasp3D/Core/Result.h>
 #include <Wasp3D/Resources/MeshAsset.h>
+#include <Wasp3D/Resources/PrefabAsset.h>
 
 #include <memory>
 #include <string>
@@ -89,7 +91,7 @@ WASP_API Result BakeFontAtlas(const FontAsset& font, f32 pixelHeight, FontAtlas&
 // Advance width of UTF-8 text in pixels (one line, no kerning yet).
 WASP_API f32 MeasureText(const FontAsset& font, std::string_view utf8, f32 pixelHeight);
 
-enum class ResourceKind : u8 { Mesh, Texture, Material, AudioClip, Font, Count };
+enum class ResourceKind : u8 { Mesh, Texture, Material, AudioClip, Font, Prefab, Count };
 enum class LoadState : u8 { None, Loading, Ready, Failed };
 
 template <class Asset>
@@ -99,6 +101,7 @@ template <> struct ResourceKindOf<TextureAsset> { static constexpr ResourceKind 
 template <> struct ResourceKindOf<MaterialAsset> { static constexpr ResourceKind kKind = ResourceKind::Material; };
 template <> struct ResourceKindOf<AudioClipAsset> { static constexpr ResourceKind kKind = ResourceKind::AudioClip; };
 template <> struct ResourceKindOf<FontAsset> { static constexpr ResourceKind kKind = ResourceKind::Font; };
+template <> struct ResourceKindOf<PrefabAsset> { static constexpr ResourceKind kKind = ResourceKind::Prefab; };
 
 template <class Asset>
 struct ResourceHandle {
@@ -112,6 +115,7 @@ using TextureHandle = ResourceHandle<TextureAsset>;
 using MaterialHandle = ResourceHandle<MaterialAsset>;
 using AudioClipHandle = ResourceHandle<AudioClipAsset>;
 using FontHandle = ResourceHandle<FontAsset>;
+using PrefabHandle = ResourceHandle<PrefabAsset>;
 
 class WASP_API ResourceManager : NonCopyable {
 public:
@@ -146,6 +150,11 @@ public:
     const A* Get(ResourceHandle<A> h) const {
         return static_cast<const A*>(GetRaw(ResourceKindOf<A>::kKind, {h.index, h.generation}));
     }
+    // Shares the current data: it stays valid after a Reload replaces it.
+    template <class A>
+    std::shared_ptr<const A> GetShared(ResourceHandle<A> h) const {
+        return std::static_pointer_cast<const A>(GetSharedRaw(ResourceKindOf<A>::kKind, {h.index, h.generation}));
+    }
     template <class A>
     LoadState State(ResourceHandle<A> h) const { return StateRaw(ResourceKindOf<A>::kKind, {h.index, h.generation}); }
     // Increments whenever the data behind the handle changes (load, Reload).
@@ -162,6 +171,8 @@ public:
 
     // Re-reads every kind loaded (or failed) under 'path', synchronously. Handles
     // stay the same, revisions increment; on failure the previous data stays.
+    // Resources built from 'path' reload too ("a.glb#mesh=1" with "a.glb", a
+    // prefab with the prefabs nested in it), transitively.
     Result Reload(std::string_view path);
     // Publishes finished background loads (engine thread, once per tick).
     void Update();
@@ -187,6 +198,8 @@ private:
 
     RawHandle RequestRaw(ResourceKind kind, std::string_view path, bool wait, Result* result);
     const void* GetRaw(ResourceKind kind, RawHandle h) const;
+    std::shared_ptr<const void> GetSharedRaw(ResourceKind kind, RawHandle h) const;
+    void ReloadOne(ResourceKind kind, u32 index, Result& result);
     LoadState StateRaw(ResourceKind kind, RawHandle h) const;
     u32 RevisionRaw(ResourceKind kind, RawHandle h) const;
     void UnloadRaw(ResourceKind kind, RawHandle h);

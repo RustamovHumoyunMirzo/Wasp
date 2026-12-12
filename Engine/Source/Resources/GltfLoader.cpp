@@ -37,7 +37,8 @@ struct View {
 
 class Importer {
 public:
-    Importer(const GltfFileReader& readFile, MeshAsset& out) : m_readFile(readFile), m_out(out) {}
+    Importer(const GltfFileReader& readFile, MeshAsset& out, i32 onlyMesh, GltfSceneInfo* sceneInfo)
+        : m_readFile(readFile), m_out(out), m_onlyMesh(onlyMesh), m_sceneInfo(sceneInfo) {}
 
     std::string error;
 
@@ -53,8 +54,14 @@ public:
         if (!m_root.IsObject()) return Fail("the document is not a JSON object");
         if (!Asset()) return false;
         if (!Buffers(bin, haveBin) || !Views()) return false;
-        if (!Scene()) return false;
-        if (m_out.vertices.empty()) return Fail("no triangle geometry in the scene");
+        if (m_onlyMesh >= 0) {
+            if (!Mesh(usize(m_onlyMesh), Mat4::Identity())) return false;
+            if (m_out.vertices.empty()) return Fail("mesh " + std::to_string(m_onlyMesh) + " has no triangle geometry");
+        } else {
+            if (!Scene()) return false;
+            if (m_sceneInfo) return true;
+            if (m_out.vertices.empty()) return Fail("no triangle geometry in the scene");
+        }
         m_out.ComputeBounds();
         return true;
     }
@@ -361,42 +368,99 @@ private:
             for (usize i = 0; i < child.size(); ++i)
                 if (!child[i]) roots.push_back(i);
         } else if (const JsonValue* meshes = Array(m_root, "meshes")) {
-            for (usize i = 0; i < meshes->items.size(); ++i)
-                if (!Mesh(i, Mat4::Identity())) return false;
+            for (usize i = 0; i < meshes->items.size(); ++i) {
+                if (m_sceneInfo) {
+                    GltfNodeInfo info;
+                    info.name = "Mesh " + std::to_string(i);
+                    info.mesh = i32(i);
+                    m_sceneInfo->nodes.push_back(std::move(info));
+                } else if (!Mesh(i, Mat4::Identity())) {
+                    return false;
+                }
+            }
             return true;
         }
         for (usize r : roots)
-            if (!Node(r, Mat4::Identity())) return false;
+            if (!Node(r, Mat4::Identity(), -1)) return false;
         return true;
     }
 
-    bool Node(usize index, const Mat4& parent) {
+    // Splits a column-major affine matrix into translation, rotation and scale
+    // (shear is dropped). A mirroring matrix gets a negative X scale.
+    static void Decompose(const Mat4& m, GltfNodeInfo& out) {
+        out.translation = {m.m[12], m.m[13], m.m[14]};
+        f32 s[3];
+        for (int c = 0; c < 3; ++c) s[c] = std::sqrt(m.m[c * 4] * m.m[c * 4] + m.m[c * 4 + 1] * m.m[c * 4 + 1] + m.m[c * 4 + 2] * m.m[c * 4 + 2]);
+        const f32 det = m.m[0] * (m.m[5] * m.m[10] - m.m[9] * m.m[6]) - m.m[4] * (m.m[1] * m.m[10] - m.m[9] * m.m[2]) +
+                        m.m[8] * (m.m[1] * m.m[6] - m.m[5] * m.m[2]);
+        if (det < 0.f) s[0] = -s[0];
+        out.scale = {s[0], s[1], s[2]};
+        f32 r[3][3]; // r[row][col]
+        for (int c = 0; c < 3; ++c)
+            for (int row = 0; row < 3; ++row) r[row][c] = s[c] != 0.f ? m.m[c * 4 + row] / s[c] : (row == c ? 1.f : 0.f);
+        Quat q;
+        const f32 trace = r[0][0] + r[1][1] + r[2][2];
+        if (trace > 0.f) {
+            const f32 k = std::sqrt(trace + 1.f) * 2.f;
+            q = {(r[2][1] - r[1][2]) / k, (r[0][2] - r[2][0]) / k, (r[1][0] - r[0][1]) / k, 0.25f * k};
+        } else if (r[0][0] > r[1][1] && r[0][0] > r[2][2]) {
+            const f32 k = std::sqrt(1.f + r[0][0] - r[1][1] - r[2][2]) * 2.f;
+            q = {0.25f * k, (r[0][1] + r[1][0]) / k, (r[0][2] + r[2][0]) / k, (r[2][1] - r[1][2]) / k};
+        } else if (r[1][1] > r[2][2]) {
+            const f32 k = std::sqrt(1.f + r[1][1] - r[0][0] - r[2][2]) * 2.f;
+            q = {(r[0][1] + r[1][0]) / k, 0.25f * k, (r[1][2] + r[2][1]) / k, (r[0][2] - r[2][0]) / k};
+        } else {
+            const f32 k = std::sqrt(1.f + r[2][2] - r[0][0] - r[1][1]) * 2.f;
+            q = {(r[0][2] + r[2][0]) / k, (r[1][2] + r[2][1]) / k, 0.25f * k, (r[1][0] - r[0][1]) / k};
+        }
+        out.rotation = q.Normalized();
+    }
+
+    bool Node(usize index, const Mat4& parent, i32 parentInfo) {
         const JsonValue* node = Element("nodes", index);
         if (!node) return false;
         if (m_nodeState[index] == 1) return Fail("node hierarchy has a cycle (node " + std::to_string(index) + ")");
         if (m_nodeState[index] == 2) return Fail("node " + std::to_string(index) + " has more than one parent");
         m_nodeState[index] = 1;
         Mat4 local;
+        GltfNodeInfo info;
         if (const JsonValue* matrix = Array(*node, "matrix")) {
             if (matrix->items.size() != 16) return Fail("node matrix must have 16 numbers");
             for (usize i = 0; i < 16; ++i) {
                 if (!matrix->items[i].IsNumber()) return Fail("node matrix must have 16 numbers");
                 local.m[i] = f32(matrix->items[i].number);
             }
+            Decompose(local, info);
         } else {
             f32 t[3] = {0, 0, 0}, r[4] = {0, 0, 0, 1}, s[3] = {1, 1, 1};
             if (!Floats(*node, "translation", t, 3) || !Floats(*node, "rotation", r, 4) || !Floats(*node, "scale", s, 3)) return false;
-            local = Mat4::FromTRS({t[0], t[1], t[2]}, Quat{r[0], r[1], r[2], r[3]}.Normalized(), {s[0], s[1], s[2]});
+            info.translation = {t[0], t[1], t[2]};
+            info.rotation = Quat{r[0], r[1], r[2], r[3]}.Normalized();
+            info.scale = {s[0], s[1], s[2]};
+            local = Mat4::FromTRS(info.translation, info.rotation, info.scale);
         }
         const Mat4 world = parent * local;
-        if (node->Find("mesh")) {
+        i32 self = -1;
+        if (m_sceneInfo) {
+            if (const JsonValue* name = node->Find("name"); name && name->IsString()) info.name = name->string;
+            if (info.name.empty()) info.name = "Node " + std::to_string(index);
+            info.parent = parentInfo;
+            if (node->Find("mesh")) {
+                usize mesh = 0;
+                if (!Index(*node, "mesh", mesh, true)) return false;
+                if (!Element("meshes", mesh)) return false;
+                info.mesh = i32(mesh);
+            }
+            self = i32(m_sceneInfo->nodes.size());
+            m_sceneInfo->nodes.push_back(std::move(info));
+        } else if (node->Find("mesh")) {
             usize mesh = 0;
             if (!Index(*node, "mesh", mesh, true) || !Mesh(mesh, world)) return false;
         }
         if (const JsonValue* children = Array(*node, "children"))
             for (const JsonValue& c : children->items) {
                 if (!c.IsNumber() || c.number < 0 || c.number != std::floor(c.number)) return Fail("node child index invalid");
-                if (!Node(usize(c.number), world)) return false;
+                if (!Node(usize(c.number), world, self)) return false;
             }
         m_nodeState[index] = 2;
         return true;
@@ -540,6 +604,8 @@ private:
 
     const GltfFileReader& m_readFile;
     MeshAsset& m_out;
+    i32 m_onlyMesh = -1;
+    GltfSceneInfo* m_sceneInfo = nullptr;
     JsonValue m_root;
     std::vector<Buffer> m_buffers;
     std::vector<View> m_views;
@@ -548,9 +614,21 @@ private:
 
 } // namespace
 
-Result ParseGltf(std::string_view data, const GltfFileReader& readFile, MeshAsset& out, std::string& error) {
+Result ParseGltfScene(std::string_view data, const GltfFileReader& readFile, GltfSceneInfo& out, std::string& error) {
     out = {};
-    Importer importer(readFile, out);
+    MeshAsset unused;
+    Importer importer(readFile, unused, -1, &out);
+    if (!importer.Run(data)) {
+        out = {};
+        error = std::move(importer.error);
+        return {ErrorCode::InvalidArgument, error.c_str()};
+    }
+    return Result::Ok();
+}
+
+Result ParseGltf(std::string_view data, const GltfFileReader& readFile, MeshAsset& out, std::string& error, i32 mesh) {
+    out = {};
+    Importer importer(readFile, out, mesh, nullptr);
     if (!importer.Run(data)) {
         out = {};
         error = std::move(importer.error);

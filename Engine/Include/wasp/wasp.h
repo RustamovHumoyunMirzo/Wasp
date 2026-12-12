@@ -407,4 +407,29 @@ WASP_C_API WaspResult wasp_object_behavior_get(const WaspScene* scene, WaspObjec
 WASP_C_API WaspResult wasp_object_behavior_set(WaspScene* scene, WaspObjectId object, uint32_t behaviorIndex,
                                                const char* property, const WaspValue* value);
 
+/* ------------------------------------------------------------------------- */
+/* Prefabs (ADR 0019)                                                        */
+/* ------------------------------------------------------------------------- */
+/* A prefab is a ".wprefab" file (scene text) or a glTF file in the content
+ * directory. An instance stays linked to it: what differs from the prefab is an
+ * override, saved as such; everything else follows the prefab when it changes
+ * (on apply, or when Reload/hot reload picks up a new file, at the next tick).
+ * Prefabs nest, and a prefab may be a variant of another one. */
+WASP_C_API WaspResult wasp_prefab_instantiate(WaspScene* scene, const char* path, WaspObjectId parent, WaspObjectId* outRoot);
+/* Writes 'root' and its subtree as the prefab 'path' (".wprefab", relative to
+ * the content directory); 'root' becomes an instance of it. Instances inside it
+ * become nested prefabs. */
+WASP_C_API WaspResult wasp_prefab_create(WaspScene* scene, WaspObjectId root, const char* path);
+/* Writes the instance's overrides into its prefab; every instance follows. */
+WASP_C_API WaspResult wasp_prefab_apply(WaspScene* scene, WaspObjectId instanceRoot);
+/* Restores 'field' (or, when field is NULL, every field and behavior property)
+ * of an object of an instance to the prefab's value. */
+WASP_C_API WaspResult wasp_prefab_revert(WaspScene* scene, WaspObjectId object, const char* field);
+/* Cuts the link: the objects stay as plain objects. */
+WASP_C_API WaspResult wasp_prefab_unpack(WaspScene* scene, WaspObjectId instanceRoot);
+/* The root of the instance 'object' belongs to, or WASP_NULL_OBJECT. */
+WASP_C_API WaspObjectId wasp_prefab_instance_root(const WaspScene* scene, WaspObjectId object);
+/* 1 when the field of an object of an instance differs from its prefab. */
+WASP_C_API int wasp_prefab_is_override(const WaspScene* scene, WaspObjectId object, const char* field);
+
 #endif /* WASP_H */

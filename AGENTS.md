@@ -119,6 +119,7 @@ are installed. Static check: configure with `-DWASP_BUILD_SHARED=OFF`.
 - Rendering / TheForge work → [`Docs/Architecture/Rendering.md`](Docs/Architecture/Rendering.md)
 - Scene files / serialization → [`Docs/Architecture/Serialization.md`](Docs/Architecture/Serialization.md)
   (never write per-type save code: it all goes through reflection)
+- Prefabs (instances, overrides, nesting) → [`Docs/Architecture/Prefabs.md`](Docs/Architecture/Prefabs.md)
 - Style → [`Docs/Guides/CodingStandards.md`](Docs/Guides/CodingStandards.md)
 
 ## Licensing

@@ -3,6 +3,8 @@
 #include <Wasp3D/Core/Log.h>
 #include <Wasp3D/Objects/BuiltinTypes.h>
 #include <Wasp3D/Runtime/Engine.h>
+
+#include <Wasp3D/Prefab/Prefab.h>
 #include <Wasp3D/Scene/Scene.h>
 
 #include "Render/RenderBackendFactory.h"
@@ -83,6 +85,7 @@ void Engine::DestroyScene(Scene* scene) {
 
 void Engine::Tick(float deltaSeconds) {
     m_resources->Update(); // publish background loads before anything reads resources
+    for (Scene* scene : m_sceneList) SyncPrefabInstances(*scene); // reloaded prefabs reach their instances
     // Index loop: a behavior may create a scene mid-tick (destroying one mid-tick is not allowed).
     for (usize i = 0; i < m_sceneList.size(); ++i) m_sceneList[i]->Update(deltaSeconds);
     m_scripts->Update(deltaSeconds);

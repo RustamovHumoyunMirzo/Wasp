@@ -5,6 +5,19 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- Prefabs (ADR 0019, `Docs/Architecture/Prefabs.md`): `.wprefab` files and glTF
+  node hierarchies as prefabs; instances linked to their prefab with overrides
+  computed by diff (fields, behaviors, removed and added objects); nested
+  prefabs and variants; in-place propagation when a prefab changes (kept
+  overrides and object ids); `InstantiatePrefab`, `CreatePrefab`,
+  `ApplyPrefabInstance`, `RevertPrefabOverride`, `UnpackPrefabInstance`,
+  override queries. Scene text format version 2 (`instance` blocks); version 1
+  files still load and are still written when a scene has no instances.
+- Resources: `ResourceKind::Prefab`, dependency tracking with cascading
+  `Reload`, `#mesh=N` fragments for single glTF meshes, `GetShared`.
+- C ABI (API v1, additive): `wasp_prefab_instantiate`, `wasp_prefab_create`,
+  `wasp_prefab_apply`, `wasp_prefab_revert`, `wasp_prefab_unpack`,
+  `wasp_prefab_instance_root`, `wasp_prefab_is_override`.
 - glTF 2.0 meshes (`.gltf` with data URIs or external buffers, `.glb`): our
   own strict JSON parser and importer, bounds-checked, with node transforms,
   strips/fans and flat normals (ADR 0018). `HelloWaspWindow` shows a glTF gem.
