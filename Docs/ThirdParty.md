@@ -8,7 +8,9 @@ Add a row whenever a dependency is added, updated or removed.
 | [TheForge](https://github.com/ConfettiFX/The-Forge) | v1.63 | `ThirdParty/TheForge` (submodule) | Apache-2.0 | rendering backend, compiled into `Wasp3D` |
 
 TheForge bundles its own third-party code under `ThirdParty/TheForge/Common_3/*/ThirdParty`.
-Before linking any of it into Wasp, check its license here.
+Before linking any of it into Wasp, check its license here. Not everything there is
+usable: TheForge's cgltf is modified to depend on TheForge's file system, so Wasp
+has its own glTF importer instead (ADR 0018).
 
 ## TheForge's bundled components, as Wasp uses them (Windows: D3D12 and Vulkan; Android: Vulkan; Apple: Metal)
 

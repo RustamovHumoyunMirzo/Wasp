@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     WaspRenderSurfaceDesc surface;
     WaspRenderStats stats;
     WaspScene* scene = NULL;
-    WaspObjectId camera = WASP_NULL_OBJECT, ground, cubeA, cubeB, orbit, moon, pyramid;
+    WaspObjectId camera = WASP_NULL_OBJECT, ground, cubeA, cubeB, orbit, moon, pyramid, gem;
     WNDCLASSA wc;
     HWND hwnd;
     RECT rect = {0, 0, 1280, 720};
@@ -166,6 +166,8 @@ int main(int argc, char** argv) {
      * the background; until then objects draw untextured. */
     SetString(scene, pyramid, "material", "Materials/pyramid.wmat");
     SetString(scene, ground, "material", "Materials/ground.wmat");
+    /* A glTF 2.0 mesh (flat-shaded: the file has no normals), floating above CubeA. */
+    gem = AddMesh(scene, "Gem", "Meshes/gem.gltf", WASP_NULL_OBJECT, -1.8f, 1.25f, 0.f, 0.95f, 0.3f, 0.55f);
 
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&last);
@@ -187,6 +189,7 @@ int main(int argc, char** argv) {
         SetYaw(scene, cubeB, -time * 0.7f);
         SetYaw(scene, orbit, time * 0.5f);
         SetYaw(scene, pyramid, time * 0.3f);
+        SetYaw(scene, gem, time * 1.5f);
 
         wasp_engine_tick(g_engine, dt);
         if (wasp_engine_render_stats(g_engine, &stats) == WASP_OK && stats.presented) ++presented;

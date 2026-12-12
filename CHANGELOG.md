@@ -5,6 +5,9 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- glTF 2.0 meshes (`.gltf` with data URIs or external buffers, `.glb`): our
+  own strict JSON parser and importer, bounds-checked, with node transforms,
+  strips/fans and flat normals (ADR 0018). `HelloWaspWindow` shows a glTF gem.
 - Audio clip resources: WAV (PCM 8/16/24/32-bit, float, extensible) decoded to
   float samples by our own decoder; `builtin:silence` (ADR 0017).
 - Font resources: TTF/OTF/TTC through the `stb_truetype` bundled with TheForge,

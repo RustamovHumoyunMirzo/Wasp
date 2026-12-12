@@ -27,6 +27,8 @@ set(WASP3D_SOURCES
     Source/Resources/AudioLoader.cpp
     Source/Resources/BuiltinMeshes.cpp
     Source/Resources/FontLoader.cpp
+    Source/Resources/GltfLoader.cpp
+    Source/Resources/Json.cpp
     Source/Resources/MaterialLoader.cpp
     Source/Resources/ObjLoader.cpp
     Source/Resources/ResourceManager.cpp

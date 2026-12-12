@@ -229,7 +229,7 @@ WASP_C_API const char* wasp_engine_renderer_name(const WaspEngine* engine);
 /* ------------------------------------------------------------------------- */
 /* Asset paths stored in object fields (MeshObject "mesh") resolve against the
  * content directory: relative, '/'-separated, never leaving the directory.
- * "builtin:cube|plane|sphere" are engine meshes. Formats: meshes .obj; textures
+ * "builtin:cube|plane|sphere" are engine meshes. Formats: meshes .obj .gltf .glb; textures
  * .tga .png .jpg; materials .wmat; audio clips .wav; fonts .ttf .otf .ttc
  * (Docs/Architecture/Resources.md). */
 

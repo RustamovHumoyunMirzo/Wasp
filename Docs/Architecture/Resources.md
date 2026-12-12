@@ -9,7 +9,7 @@ paths stored in object fields into loaded data.
 
 | Kind | Built-ins (empty path = first) | Files |
 |---|---|---|
-| Mesh (`MeshObject::mesh`) | `builtin:cube`, `builtin:plane`, `builtin:sphere` | `.obj` |
+| Mesh (`MeshObject::mesh`) | `builtin:cube`, `builtin:plane`, `builtin:sphere` | `.obj`, `.gltf`, `.glb` |
 | Material (`MeshObject::material`) | `builtin:default` (white, no texture) | `.wmat` |
 | Texture (from materials) | `builtin:white`, `builtin:black`, `builtin:checker` | `.tga`, `.png`, `.jpg`, `.jpeg` |
 | Audio clip (`AudioEmitter::clip`) | `builtin:silence` | `.wav` |
@@ -44,6 +44,13 @@ directory are refused (`INVALID_ARGUMENT`).
   allowed). Faces without normals get flat normals; v is flipped to top-down
   UVs. Other statements are ignored. Data: `MeshAsset` (`MeshVertex {position,
   normal, uv}`, `u32` indices, counter-clockwise front faces, bounds).
+- **glTF 2.0** (own importer, [ADR 0018](../Decisions/0018-own-gltf-importer.md)):
+  `.gltf` with base64 `data:` URIs or external buffers (resolved next to the
+  file, inside the content directory), and `.glb`. Every triangle primitive in
+  the default scene is baked into one mesh with its node transforms. NORMAL and
+  TEXCOORD_0 are optional; flat normals otherwise. Materials, skins, morph
+  targets, animation, sparse accessors and required extensions (Draco,
+  meshopt) are not supported yet.
 - **TGA** (own decoder): true-color 24/32-bit and 8-bit grayscale, uncompressed
   or RLE, any origin. **PNG / JPEG**: through TheForge's bundled `stb_image`
   ([ADR 0016](../Decisions/0016-stb-image-for-png-jpeg.md)). Images are at most
@@ -86,4 +93,4 @@ headless runs report bad ones.
 
 Compressed audio and streaming (with the audio system); kerning, shaping and
 SDF text (with the GUI system); materials as reflected, inspectable objects;
-asset import and cooking; glTF.
+glTF materials and node hierarchies as prefabs; asset import and cooking.

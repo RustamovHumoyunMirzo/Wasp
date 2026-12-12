@@ -35,8 +35,9 @@
 - [x] Async loading, textures (TGA, mips), materials (`.wmat`), textured rendering (ADR 0015)
 - [x] PNG/JPEG textures via TheForge's bundled stb_image (ADR 0016)
 - [x] Audio clips (WAV, own decoder) and fonts (TTF/OTF via TheForge's stb_truetype, glyph atlas, text measuring) (ADR 0017)
-- [ ] Resource system, next: asset import/cooking, glTF
-- [ ] Asset pipeline: import and cook (binary meshes, text to binary scenes), glTF (dependency ADR)
+- [x] glTF 2.0 meshes (`.gltf`/`.glb`), own JSON parser and importer (ADR 0018)
+- [ ] glTF materials/textures (needs material slots) and node hierarchies as prefabs
+- [ ] Asset pipeline: import and cook (binary meshes, text to binary scenes)
 
 ## M3: First real scripting language
 - [ ] Choose (Lua / C# / other: ADR; must run without JIT on iOS), implement the generic binder per `AddingAScriptingLanguage.md`

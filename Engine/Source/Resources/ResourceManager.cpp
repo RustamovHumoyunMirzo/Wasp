@@ -7,6 +7,7 @@
 #include "AudioLoader.h"
 #include "BuiltinMeshes.h"
 #include "FontLoader.h"
+#include "GltfLoader.h"
 #include "MaterialLoader.h"
 #include "ObjLoader.h"
 #include "Platform/FileSystem.h"
@@ -90,15 +91,29 @@ bool MakeBuiltin(std::string_view n, MaterialAsset& a) { return MakeBuiltinMater
 bool MakeBuiltin(std::string_view n, AudioClipAsset& a) { return MakeBuiltinAudioClip(n, a); }
 bool MakeBuiltin(std::string_view, FontAsset&) { return false; } // none yet (needs a font licensed for embedding)
 
-Result Parse(std::string_view, std::string_view b, MeshAsset& a, std::string& e) { return ParseObj(b, a, e); }
-Result Parse(std::string_view path, std::string_view b, TextureAsset& a, std::string& e) {
+// 'path' is normalized and relative to the content directory; fullPath = content directory + path.
+Result Parse(const std::string& path, const std::string& fullPath, std::string_view b, MeshAsset& a, std::string& e) {
+    if (EndsWithNoCase(path, ".obj")) return ParseObj(b, a, e);
+    // glTF buffers resolve next to the .gltf file and must stay inside the content directory.
+    const std::string root = fullPath.substr(0, fullPath.size() - path.size());
+    const usize slash = path.rfind('/');
+    const std::string folder = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    const GltfFileReader reader = [&](std::string_view uri, std::string& out) -> Result {
+        std::string normalized;
+        if (uri.starts_with(kBuiltinPrefix) || !ResourceManager::NormalizePath(folder + std::string(uri), normalized))
+            return {ErrorCode::InvalidArgument, "buffer URI must be a relative path inside the content directory"};
+        return ReadFile((root + normalized).c_str(), out);
+    };
+    return ParseGltf(b, reader, a, e);
+}
+Result Parse(const std::string& path, const std::string&, std::string_view b, TextureAsset& a, std::string& e) {
     return EndsWithNoCase(path, ".tga") ? ParseTga(b, a, e) : ParseImage(b, a, e);
 }
-Result Parse(std::string_view, std::string_view b, MaterialAsset& a, std::string& e) { return ParseMaterial(b, a, e); }
-Result Parse(std::string_view, std::string_view b, AudioClipAsset& a, std::string& e) { return ParseWav(b, a, e); }
-Result Parse(std::string_view, std::string_view b, FontAsset& a, std::string& e) { return ParseFont(b, a, e); }
+Result Parse(const std::string&, const std::string&, std::string_view b, MaterialAsset& a, std::string& e) { return ParseMaterial(b, a, e); }
+Result Parse(const std::string&, const std::string&, std::string_view b, AudioClipAsset& a, std::string& e) { return ParseWav(b, a, e); }
+Result Parse(const std::string&, const std::string&, std::string_view b, FontAsset& a, std::string& e) { return ParseFont(b, a, e); }
 
-constexpr std::string_view kMeshExtensions[] = {".obj"};
+constexpr std::string_view kMeshExtensions[] = {".obj", ".gltf", ".glb"};
 constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg"};
 constexpr std::string_view kMaterialExtensions[] = {".wmat"};
 constexpr std::string_view kAudioExtensions[] = {".wav"};
@@ -126,7 +141,7 @@ LoadOutput LoadTyped(const std::string& path, const std::string& fullPath) {
     std::string bytes;
     if (Result r = ReadFile(fullPath.c_str(), bytes); !r.IsOk()) return Fail(r.Code(), "'" + fullPath + "': " + r.Message());
     std::string error;
-    const Result r = Parse(path, bytes, *asset, error);
+    const Result r = Parse(path, fullPath, bytes, *asset, error);
     if (!r.IsOk()) error = "'" + path + "': " + (error.empty() ? std::string(r.Message()) : error);
     return Finish(std::move(asset), r, error);
 }
