@@ -40,8 +40,10 @@ directory are refused (`INVALID_ARGUMENT`).
 - A resource may read other files (a prefab its nested prefabs, a `.gltf` its
   buffers). They are recorded as **dependencies**: `Reload` of one of them
   reloads every resource that depends on it, transitively.
-- **Path fragments**: `"a.glb#mesh=N"` loads only mesh N of a glTF file, without
-  node transforms (used by glTF prefabs).
+- **Path fragments** select parts of a glTF file ([ADR 0020](../Decisions/0020-gltf-materials-and-parts.md)):
+  `#mesh=M` (mesh M without node transforms), `#mesh=M&primitive=P`,
+  `#material=K` (material kind) and `#image=I` (texture kind, embedded images).
+  glTF prefabs use them, and any `mesh`/`material` field can too.
 
 ## Formats
 
@@ -51,11 +53,12 @@ directory are refused (`INVALID_ARGUMENT`).
   normal, uv}`, `u32` indices, counter-clockwise front faces, bounds).
 - **glTF 2.0** (own importer, [ADR 0018](../Decisions/0018-own-gltf-importer.md)):
   `.gltf` with base64 `data:` URIs or external buffers (resolved next to the
-  file, inside the content directory), and `.glb`. Every triangle primitive in
+  file, inside the content directory), and `.glb`. Without a fragment, every triangle primitive in
   the default scene is baked into one mesh with its node transforms. NORMAL and
-  TEXCOORD_0 are optional; flat normals otherwise. Materials, skins, morph
-  targets, animation, sparse accessors and required extensions (Draco,
-  meshopt) are not supported yet.
+  TEXCOORD_0 are optional; flat normals otherwise. Materials: base color factor
+  and base color texture (TEXCOORD_0). Other PBR maps, alpha modes, samplers,
+  skins, morph targets, animation, sparse accessors and required extensions
+  (Draco, meshopt, KTX2) are not supported yet.
 - **Prefab** (`.wprefab`, `.gltf`, `.glb`): flattened `PrefabAsset`, see
   [Prefabs](Prefabs.md).
 - **TGA** (own decoder): true-color 24/32-bit and 8-bit grayscale, uncompressed
@@ -100,4 +103,4 @@ headless runs report bad ones.
 
 Compressed audio and streaming (with the audio system); kerning, shaping and
 SDF text (with the GUI system); materials as reflected, inspectable objects;
-glTF materials; asset import and cooking.
+PBR materials (metal/roughness, normal maps); asset import and cooking.

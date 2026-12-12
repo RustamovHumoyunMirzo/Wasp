@@ -12,7 +12,8 @@
 //
 // Kinds: MeshAsset (.obj), TextureAsset (.tga .png .jpg), MaterialAsset (.wmat),
 // AudioClipAsset (.wav), FontAsset (.ttf .otf), PrefabAsset (.wprefab .gltf .glb).
-// A path may name a part of a file after '#': "Meshes/a.glb#mesh=2" is one glTF mesh.
+// A path may name a part of a file after '#' (ADR 0020): "Meshes/a.glb#mesh=2"
+// (one glTF mesh), "#mesh=2&primitive=1", "#material=0", "#image=3".
 // Each path is loaded at most once per kind. Request() is asynchronous (a
 // background thread reads and decodes; Update() publishes results on the
 // engine thread, called by Engine::Tick); Load() is synchronous. A failed load

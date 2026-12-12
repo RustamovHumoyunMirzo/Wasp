@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 #include "TestHelpers.h"
+#include "TestImages.h"
+
+#include <Wasp3D/Prefab/Prefab.h>
 
 #include <cmath>
 #include <cstring>
@@ -251,4 +254,108 @@ WASP_TEST(GltfSurvivesCorruptedInput) {
         (r.IsOk() ? loaded : failed)++;
     }
     WASP_CHECK(loaded > 0 && failed > 0); // both paths exercised
+}
+
+// Two quads in one mesh (two primitives) with two materials: one with a color
+// factor and a PNG embedded in the GLB binary chunk, one with an external PNG.
+WASP_TEST(GltfMaterialsTexturesAndPrimitives) {
+    GltfContent content;
+    std::error_code ec;
+    std::filesystem::create_directories(content.root / "Meshes" / "tex", ec);
+    const std::string red = test::MakePng(2, 2, std::vector<u8>(16, 0)); // embedded: 2x2
+    std::vector<u8> pixels(4 * 4 * 4, 255);
+    content.Write("Meshes/tex/blue.png", test::MakePng(4, 4, pixels)); // external: 4x4
+
+    std::string bin = QuadBuffer(); // 140 bytes
+    while (bin.size() % 4) bin.push_back('\0');
+    const usize imageOffset = bin.size();
+    bin += red;
+    const std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],
+      "nodes":[{"name":"Sign","mesh":0},{"name":"Plain","mesh":1,"translation":[3,0,0]}],
+      "meshes":[{"primitives":[
+          {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0},
+          {"attributes":{"POSITION":0},"mode":1},
+          {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":1}]},
+        {"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":3}]}],
+      "materials":[
+        {"name":"Paint","pbrMetallicRoughness":{"baseColorFactor":[0.5,0.25,1,1],"baseColorTexture":{"index":0}}},
+        {"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}},
+        {"name":"NoPbr"}],
+      "textures":[{"source":0},{"source":1}],
+      "images":[{"bufferView":2,"mimeType":"image/png"},{"uri":"tex/blue%2Epng"}],
+      "buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],
+      "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":128},{"buffer":0,"byteOffset":128,"byteLength":12},
+                     {"buffer":0,"byteOffset":)" + std::to_string(imageOffset) + R"(,"byteLength":)" + std::to_string(red.size()) + R"(}],
+      "accessors":[
+        {"bufferView":0,"byteOffset":0,"componentType":5126,"count":4,"type":"VEC3"},
+        {"bufferView":0,"byteOffset":48,"componentType":5126,"count":4,"type":"VEC3"},
+        {"bufferView":0,"byteOffset":96,"componentType":5126,"count":4,"type":"VEC2"},
+        {"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}]})";
+    content.Write("Meshes/sign.glb", Glb(json, bin));
+
+    auto engine = MakeTestEngine();
+    WASP_REQUIRE(engine);
+    ResourceManager& resources = engine->Resources();
+    resources.SetContentDirectory(content.root.string());
+    resources.SetAsyncLoading(false);
+
+    // Materials.
+    MaterialHandle m0, m1, m2;
+    WASP_REQUIRE(resources.Load("Meshes/sign.glb#material=0", m0).IsOk());
+    WASP_CHECK(resources.Get(m0)->baseColor == Color(0.5f, 0.25f, 1.f, 1.f));
+    WASP_CHECK(resources.Get(m0)->baseTexture == "Meshes/sign.glb#image=0");
+    WASP_REQUIRE(resources.Load("Meshes/sign.glb#material=1", m1).IsOk());
+    WASP_CHECK(resources.Get(m1)->baseTexture == "Meshes/tex/blue.png");
+    WASP_REQUIRE(resources.Load("Meshes/sign.glb#material=2", m2).IsOk());
+    WASP_CHECK(resources.Get(m2)->baseTexture.empty() && resources.Get(m2)->baseColor == Color(1, 1, 1, 1));
+    // Textures.
+    TextureHandle t0, t1;
+    WASP_REQUIRE(resources.Load("Meshes/sign.glb#image=0", t0).IsOk());
+    WASP_CHECK(resources.Get(t0)->width == 2 && resources.Get(t0)->height == 2);
+    WASP_REQUIRE(resources.Load(resources.Get(m1)->baseTexture, t1).IsOk());
+    WASP_CHECK(resources.Get(t1)->width == 4);
+    // Primitives: 0 and 2 are triangles (1 is lines); the whole mesh holds both quads.
+    MeshHandle whole, p0, p2;
+    WASP_REQUIRE(resources.Load("Meshes/sign.glb#mesh=0", whole).IsOk());
+    WASP_REQUIRE(resources.Load("Meshes/sign.glb#mesh=0&primitive=0", p0).IsOk());
+    WASP_REQUIRE(resources.Load("Meshes/sign.glb#mesh=0&primitive=2", p2).IsOk());
+    // Primitive 2 has 4 vertices and no indices: one triangle.
+    WASP_CHECK(resources.Get(p0)->indices.size() == 6 && resources.Get(p2)->indices.size() == 3);
+    WASP_CHECK(resources.Get(whole)->indices.size() == 9);
+
+    // As a prefab: the sign shows primitive 0 and gets a child for primitive 2,
+    // each with its material; the plain mesh has one primitive and no material.
+    Scene* scene = engine->CreateScene("Main");
+    ObjectId root;
+    WASP_REQUIRE(InstantiatePrefab(*scene, "Meshes/sign.glb", {}, root).IsOk());
+    auto field = [&](ObjectId id, const char* name) {
+        Value v;
+        WASP_CHECK(scene->GetField(id, *scene->Record(id)->type->FindField(name), v).IsOk());
+        return std::string(v.as.string.data, v.as.string.length);
+    };
+    const ObjectId sign = scene->Record(root)->firstChild;
+    WASP_REQUIRE(sign.IsValid());
+    const ObjectId plain = scene->Record(sign)->nextSibling;
+    const ObjectId part = scene->Record(sign)->firstChild;
+    WASP_REQUIRE(plain.IsValid() && part.IsValid());
+    WASP_CHECK(field(sign, "mesh") == "Meshes/sign.glb#mesh=0&primitive=0" && field(sign, "material") == "Meshes/sign.glb#material=0");
+    WASP_CHECK(field(part, "mesh") == "Meshes/sign.glb#mesh=0&primitive=2" && field(part, "material") == "Meshes/sign.glb#material=1");
+    WASP_CHECK(scene->Record(part)->name == "Sign part 2");
+    WASP_CHECK(field(plain, "mesh") == "Meshes/sign.glb#mesh=1" && field(plain, "material").empty());
+    // Reloading the file reloads its materials and textures (dependencies).
+    const u32 revision = resources.Revision(t0);
+    WASP_REQUIRE(resources.Reload("Meshes/sign.glb").IsOk());
+    WASP_CHECK(resources.Revision(t0) == revision + 1 && resources.Revision(m0) > 0);
+    // Bad selections (after the reload: Reload reports parts that fail to load).
+    MeshHandle badMesh;
+    MaterialHandle badMaterial;
+    TextureHandle badTexture;
+    WASP_CHECK(!resources.Load("Meshes/sign.glb#mesh=0&primitive=1", badMesh).IsOk()); // lines only
+    WASP_CHECK(!resources.Load("Meshes/sign.glb#mesh=0&primitive=9", badMesh).IsOk());
+    WASP_CHECK(!resources.Load("Meshes/sign.glb#primitive=0", badMesh).IsOk());
+    WASP_CHECK(!resources.Load("Meshes/sign.glb#mesh=0&mesh=1", badMesh).IsOk());
+    WASP_CHECK(!resources.Load("Meshes/sign.glb#material=7", badMaterial).IsOk());
+    WASP_CHECK(!resources.Load("Meshes/sign.glb#image=x", badTexture).IsOk());
+    WASP_CHECK(!resources.Load("Meshes/sign.glb#mesh=0", badTexture).IsOk());
+    WASP_CHECK(!resources.Load("Meshes/sign.glb", badMaterial).IsOk()); // which material?
 }

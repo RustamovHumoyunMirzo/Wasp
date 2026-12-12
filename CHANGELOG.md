@@ -5,6 +5,11 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- glTF materials and textures (ADR 0020): `#material=K` and `#image=I`
+  resources (base color factor and texture; images embedded in the file or
+  external), `#mesh=M&primitive=P` meshes; glTF prefabs give every primitive
+  its own `MeshObject` with its material. `HelloWaspWindow` places the gem as a
+  glTF prefab with a textured material.
 - Prefabs (ADR 0019, `Docs/Architecture/Prefabs.md`): `.wprefab` files and glTF
   node hierarchies as prefabs; instances linked to their prefab with overrides
   computed by diff (fields, behaviors, removed and added objects); nested

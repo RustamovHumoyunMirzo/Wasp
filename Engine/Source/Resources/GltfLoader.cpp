@@ -37,12 +37,13 @@ struct View {
 
 class Importer {
 public:
-    Importer(const GltfFileReader& readFile, MeshAsset& out, i32 onlyMesh, GltfSceneInfo* sceneInfo)
-        : m_readFile(readFile), m_out(out), m_onlyMesh(onlyMesh), m_sceneInfo(sceneInfo) {}
+    Importer(const GltfFileReader& readFile, MeshAsset& out, i32 onlyMesh, GltfSceneInfo* sceneInfo, i32 onlyPrimitive = -1)
+        : m_readFile(readFile), m_out(out), m_onlyMesh(onlyMesh), m_onlyPrimitive(onlyPrimitive), m_sceneInfo(sceneInfo) {}
 
     std::string error;
 
-    bool Run(std::string_view data) {
+    // Parses the document and its buffers; enough for materials and images.
+    bool Open(std::string_view data) {
         std::string_view json = data;
         std::string_view bin;
         bool haveBin = false;
@@ -53,13 +54,19 @@ public:
         if (!ParseJson(json, m_root, jsonError).IsOk()) return Fail(jsonError);
         if (!m_root.IsObject()) return Fail("the document is not a JSON object");
         if (!Asset()) return false;
-        if (!Buffers(bin, haveBin) || !Views()) return false;
+        return Buffers(bin, haveBin) && Views();
+    }
+
+    bool Run(std::string_view data) {
+        if (!Open(data)) return false;
         if (m_onlyMesh >= 0) {
             if (!Mesh(usize(m_onlyMesh), Mat4::Identity())) return false;
-            if (m_out.vertices.empty()) return Fail("mesh " + std::to_string(m_onlyMesh) + " has no triangle geometry");
+            if (m_out.vertices.empty())
+                return Fail(m_onlyPrimitive >= 0 ? "mesh " + std::to_string(m_onlyMesh) + " primitive " + std::to_string(m_onlyPrimitive) + " has no triangle geometry"
+                                                 : "mesh " + std::to_string(m_onlyMesh) + " has no triangle geometry");
         } else {
             if (!Scene()) return false;
-            if (m_sceneInfo) return true;
+            if (m_sceneInfo) return Meshes();
             if (m_out.vertices.empty()) return Fail("no triangle geometry in the scene");
         }
         m_out.ComputeBounds();
@@ -482,12 +489,111 @@ private:
         if (!mesh) return false;
         const JsonValue* primitives = Array(*mesh, "primitives");
         if (!primitives) return Fail("meshes[" + std::to_string(index) + "] has no primitives");
-        for (const JsonValue& p : primitives->items) {
+        if (m_onlyPrimitive >= 0 && usize(m_onlyPrimitive) >= primitives->items.size())
+            return Fail("meshes[" + std::to_string(index) + "] has no primitive " + std::to_string(m_onlyPrimitive));
+        for (usize i = 0; i < primitives->items.size(); ++i) {
+            const JsonValue& p = primitives->items[i];
+            if (m_onlyPrimitive >= 0 && i != usize(m_onlyPrimitive)) continue;
             if (!p.IsObject()) return Fail("meshes[" + std::to_string(index) + "]: a primitive is not an object");
             if (!Primitive(p, world)) return false;
         }
         return true;
     }
+
+    // Scene mode: which primitives of every mesh are triangles, and their materials.
+    bool Meshes() {
+        const JsonValue* meshes = Array(m_root, "meshes");
+        if (!meshes) return true;
+        const JsonValue* materials = Array(m_root, "materials");
+        m_sceneInfo->meshes.resize(meshes->items.size());
+        for (usize m = 0; m < meshes->items.size(); ++m) {
+            const JsonValue* mesh = Element("meshes", m);
+            if (!mesh) return false;
+            const JsonValue* primitives = Array(*mesh, "primitives");
+            if (!primitives) return Fail("meshes[" + std::to_string(m) + "] has no primitives");
+            for (usize i = 0; i < primitives->items.size(); ++i) {
+                const JsonValue& p = primitives->items[i];
+                if (!p.IsObject()) return Fail("meshes[" + std::to_string(m) + "]: a primitive is not an object");
+                usize mode = 4, material = 0;
+                if (p.Find("mode") && !Index(p, "mode", mode, true)) return false;
+                if (mode < 4 || mode > 6) continue;
+                GltfPrimitiveInfo info;
+                info.index = i32(i);
+                if (p.Find("material")) {
+                    if (!Index(p, "material", material, true)) return false;
+                    if (!materials || material >= materials->items.size()) return Fail("primitive material index out of range");
+                    info.material = i32(material);
+                }
+                m_sceneInfo->meshes[m].primitives.push_back(info);
+            }
+        }
+        return true;
+    }
+
+  public:
+    bool Material(usize index, GltfMaterialInfo& out) {
+        const JsonValue* material = Element("materials", index);
+        if (!material) return false;
+        const std::string name = "materials[" + std::to_string(index) + "]";
+        const JsonValue* pbr = material->Find("pbrMetallicRoughness");
+        if (!pbr) return true; // defaults: white, untextured
+        if (!pbr->IsObject()) return Fail(name + ".pbrMetallicRoughness is not an object");
+        if (const JsonValue* factor = pbr->Find("baseColorFactor")) {
+            if (!factor->IsArray() || factor->items.size() != 4) return Fail(name + ": baseColorFactor must have 4 numbers");
+            f32 c[4];
+            for (usize i = 0; i < 4; ++i) {
+                if (!factor->items[i].IsNumber() || !std::isfinite(factor->items[i].number)) return Fail(name + ": baseColorFactor must be numbers");
+                c[i] = f32(std::fmin(std::fmax(factor->items[i].number, 0.0), 1.0));
+            }
+            out.baseColor = {c[0], c[1], c[2], c[3]};
+        }
+        const JsonValue* info = pbr->Find("baseColorTexture");
+        if (!info) return true;
+        if (!info->IsObject()) return Fail(name + ".baseColorTexture is not an object");
+        usize textureIndex = 0, texCoord = 0, source = 0;
+        if (!Index(*info, "index", textureIndex, true) || !Index(*info, "texCoord", texCoord, false)) return false;
+        if (texCoord != 0) return true; // only TEXCOORD_0 is imported: leave it untextured
+        const JsonValue* texture = Element("textures", textureIndex);
+        if (!texture) return false;
+        if (!texture->Find("source")) return true; // an extension's image format only (e.g. KTX2): untextured
+        if (!Index(*texture, "source", source, true)) return false;
+        const JsonValue* image = Element("images", source);
+        if (!image) return false;
+        if (const JsonValue* uri = image->Find("uri"); uri && uri->IsString() && !uri->string.starts_with("data:")) {
+            if (!PercentDecode(uri->string, out.imageUri)) return Fail("images[" + std::to_string(source) + "]: invalid URI");
+        } else {
+            out.image = i32(source);
+        }
+        return true;
+    }
+
+    bool Image(usize index, std::string& out) {
+        const JsonValue* image = Element("images", index);
+        if (!image) return false;
+        const std::string name = "images[" + std::to_string(index) + "]";
+        if (const JsonValue* uri = image->Find("uri")) {
+            if (!uri->IsString()) return Fail(name + ".uri is not a string");
+            if (uri->string.starts_with("data:")) {
+                const usize comma = uri->string.find(',');
+                if (comma == std::string::npos || std::string_view(uri->string).substr(0, comma).find(";base64") == std::string_view::npos)
+                    return Fail(name + ": only base64 data URIs are supported");
+                if (!Base64(std::string_view(uri->string).substr(comma + 1), out)) return Fail(name + ": invalid base64");
+                return true;
+            }
+            std::string path;
+            if (!PercentDecode(uri->string, path)) return Fail(name + ": invalid URI");
+            if (Result r = m_readFile(path, out); !r.IsOk()) return Fail(name + ": " + r.Message());
+            return true;
+        }
+        usize viewIndex = 0;
+        if (!Index(*image, "bufferView", viewIndex, true)) return false;
+        if (viewIndex >= m_views.size()) return Fail(name + ".bufferView out of range");
+        const View& view = m_views[viewIndex];
+        out.assign(m_buffers[view.buffer].data, view.offset, view.length);
+        return true;
+    }
+
+  private:
 
     bool Primitive(const JsonValue& prim, const Mat4& world) {
         usize mode = 4; // triangles when absent
@@ -605,6 +711,7 @@ private:
     const GltfFileReader& m_readFile;
     MeshAsset& m_out;
     i32 m_onlyMesh = -1;
+    i32 m_onlyPrimitive = -1;
     GltfSceneInfo* m_sceneInfo = nullptr;
     JsonValue m_root;
     std::vector<Buffer> m_buffers;
@@ -626,9 +733,33 @@ Result ParseGltfScene(std::string_view data, const GltfFileReader& readFile, Glt
     return Result::Ok();
 }
 
-Result ParseGltf(std::string_view data, const GltfFileReader& readFile, MeshAsset& out, std::string& error, i32 mesh) {
+Result ParseGltfMaterial(std::string_view data, const GltfFileReader& readFile, i32 material, GltfMaterialInfo& out, std::string& error) {
     out = {};
-    Importer importer(readFile, out, mesh, nullptr);
+    MeshAsset unused;
+    Importer importer(readFile, unused, -1, nullptr);
+    if (material < 0 || !importer.Open(data) || !importer.Material(usize(material), out)) {
+        out = {};
+        error = importer.error.empty() ? std::string("glTF: invalid material index") : std::move(importer.error);
+        return {ErrorCode::InvalidArgument, error.c_str()};
+    }
+    return Result::Ok();
+}
+
+Result ParseGltfImage(std::string_view data, const GltfFileReader& readFile, i32 image, std::string& out, std::string& error) {
+    out.clear();
+    MeshAsset unused;
+    Importer importer(readFile, unused, -1, nullptr);
+    if (image < 0 || !importer.Open(data) || !importer.Image(usize(image), out)) {
+        out.clear();
+        error = importer.error.empty() ? std::string("glTF: invalid image index") : std::move(importer.error);
+        return {ErrorCode::InvalidArgument, error.c_str()};
+    }
+    return Result::Ok();
+}
+
+Result ParseGltf(std::string_view data, const GltfFileReader& readFile, MeshAsset& out, std::string& error, i32 mesh, i32 primitive) {
+    out = {};
+    Importer importer(readFile, out, mesh, nullptr, mesh >= 0 ? primitive : -1);
     if (!importer.Run(data)) {
         out = {};
         error = std::move(importer.error);

@@ -14,9 +14,12 @@ A prefab is either:
   every `object` and `instance`; or
 - a **glTF file** (`.gltf`/`.glb`): an `EmptyObject` root named after the file
   stem, holding the node hierarchy. Nodes with a mesh become `MeshObject`s
-  (`mesh "robot.gltf#mesh=0"`, a single mesh without node transforms); the others
-  become `EmptyObject`s. Name, position, rotation and scale come from the node.
-  Matrices are decomposed.
+  (`mesh "robot.gltf#mesh=0"`, a single mesh without node transforms, and
+  `material "robot.gltf#material=2"`); the others become `EmptyObject`s. A mesh
+  with several primitives shows the first on the node. Each other primitive is a
+  child `MeshObject` ("<node> part <P>", `#mesh=M&primitive=P`) with its own
+  material ([ADR 0020](../Decisions/0020-gltf-materials-and-parts.md)). Name,
+  position, rotation and scale come from the node; matrices are decomposed.
 
 ```
 # Wasp prefab

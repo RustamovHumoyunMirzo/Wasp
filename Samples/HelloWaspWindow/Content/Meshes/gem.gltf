@@ -28,17 +28,19 @@
    "primitives": [
     {
      "attributes": {
-      "POSITION": 0
+      "POSITION": 0,
+      "TEXCOORD_0": 2
      },
-     "indices": 1
+     "indices": 1,
+     "material": 0
     }
    ]
   }
  ],
  "buffers": [
   {
-   "byteLength": 120,
-   "uri": "data:application/octet-stream;base64,AACAPwAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AgAEAAAAAgABAAQAAgAFAAEAAgAAAAUAAwAAAAQAAwAEAAEAAwABAAUAAwAFAAAA"
+   "byteLength": 168,
+   "uri": "data:application/octet-stream;base64,AACAPwAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AgAEAAAAAgABAAQAAgAFAAEAAgAAAAUAAwAAAAQAAwAEAAEAAwABAAUAAwAFAAAAAADAPwAAAD8AAAA/AAAAPwAAgD8AAAAAAACAPwAAgD8AAMA/AAAAPwAAAD8AAAA/"
   }
  ],
  "bufferViews": [
@@ -50,6 +52,11 @@
   {
    "buffer": 0,
    "byteOffset": 72,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 120,
    "byteLength": 48
   }
  ],
@@ -75,6 +82,40 @@
    "componentType": 5123,
    "count": 24,
    "type": "SCALAR"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 6,
+   "type": "VEC2"
+  }
+ ],
+ "materials": [
+  {
+   "name": "GemPaint",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     0.55,
+     0.8,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    }
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "name": "bands",
+   "mimeType": "image/png",
+   "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAOUlEQVR42mP4jwamaZxAwYTkGSjRDAIMlGiGG0CuZrABlGjGMICcAGWgRDPcAEqikmE0HYymAyAGAPRWQK4qVXc6AAAAAElFTkSuQmCC"
   }
  ]
 }

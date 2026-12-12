@@ -168,25 +168,57 @@ Result BuildGltfPrefab(std::string_view path, std::string_view bytes, PrefabSour
     text::AppendString(name, stem);
     root.fields.push_back({"name", name, false});
     out.nodes.push_back(std::move(root));
+    auto quoted = [](const std::string& value) {
+        std::string text;
+        text::AppendString(text, value);
+        return text;
+    };
+    const std::string file(path);
+    // A mesh node with several triangle primitives: the node shows the first one
+    // and a child MeshObject each of the others, so every part has its material.
+    // Their paths follow the node paths.
+    usize nextPath = scene.nodes.size() + 2;
+    std::vector<PrefabNode> extra;
     for (usize i = 0; i < scene.nodes.size(); ++i) {
         const GltfNodeInfo& n = scene.nodes[i];
+        const std::vector<GltfPrimitiveInfo>* primitives =
+            n.mesh >= 0 && usize(n.mesh) < scene.meshes.size() ? &scene.meshes[usize(n.mesh)].primitives : nullptr;
+        const bool hasGeometry = primitives && !primitives->empty();
         PrefabNode node;
         node.path = std::to_string(i + 2);
-        node.type = n.mesh >= 0 ? "MeshObject" : "EmptyObject";
+        node.type = hasGeometry ? "MeshObject" : "EmptyObject";
         node.parent = n.parent < 0 ? 0 : n.parent + 1;
-        std::string text;
-        text::AppendString(text, n.name);
-        node.fields.push_back({"name", text, false});
+        node.fields.push_back({"name", quoted(n.name), false});
         node.fields.push_back({"position", Number(n.translation.x) + " " + Number(n.translation.y) + " " + Number(n.translation.z), false});
         node.fields.push_back({"rotation", Number(n.rotation.x) + " " + Number(n.rotation.y) + " " + Number(n.rotation.z) + " " + Number(n.rotation.w), false});
         node.fields.push_back({"scale", Number(n.scale.x) + " " + Number(n.scale.y) + " " + Number(n.scale.z), false});
-        if (n.mesh >= 0) {
-            text.clear();
-            text::AppendString(text, std::string(path) + "#mesh=" + std::to_string(n.mesh));
-            node.fields.push_back({"mesh", text, false});
+        if (hasGeometry) {
+            const std::string mesh = file + "#mesh=" + std::to_string(n.mesh);
+            auto material = [&](PrefabNode& target, const GltfPrimitiveInfo& p) {
+                if (p.material >= 0) target.fields.push_back({"material", quoted(file + "#material=" + std::to_string(p.material)), false});
+            };
+            if (primitives->size() == 1) {
+                node.fields.push_back({"mesh", quoted(mesh), false});
+                material(node, primitives->front());
+            } else {
+                node.fields.push_back({"mesh", quoted(mesh + "&primitive=" + std::to_string(primitives->front().index)), false});
+                material(node, primitives->front());
+                for (usize k = 1; k < primitives->size(); ++k) {
+                    const GltfPrimitiveInfo& p = (*primitives)[k];
+                    PrefabNode part;
+                    part.path = std::to_string(nextPath++);
+                    part.type = "MeshObject";
+                    part.parent = i32(i + 1);
+                    part.fields.push_back({"name", quoted(n.name + " part " + std::to_string(p.index)), false});
+                    part.fields.push_back({"mesh", quoted(mesh + "&primitive=" + std::to_string(p.index)), false});
+                    material(part, p);
+                    extra.push_back(std::move(part));
+                }
+            }
         }
         out.nodes.push_back(std::move(node));
     }
+    for (PrefabNode& part : extra) out.nodes.push_back(std::move(part));
     return Result::Ok();
 }
 

@@ -114,9 +114,43 @@ bool MakeBuiltin(std::string_view n, AudioClipAsset& a) { return MakeBuiltinAudi
 bool MakeBuiltin(std::string_view, FontAsset&) { return false; } // none yet (needs a font licensed for embedding)
 bool MakeBuiltin(std::string_view, PrefabAsset&) { return false; }
 
-// Fragments a kind accepts after '#' (empty: none).
+bool IsGltf(std::string_view file) { return EndsWithNoCase(file, ".gltf") || EndsWithNoCase(file, ".glb"); }
+
+// Kinds that select a part of a file after '#': glTF meshes, materials, images.
 bool AcceptsFragment(ResourceKind kind, const LoadContext& ctx) {
-    return kind == ResourceKind::Mesh && (EndsWithNoCase(ctx.file, ".gltf") || EndsWithNoCase(ctx.file, ".glb"));
+    return (kind == ResourceKind::Mesh || kind == ResourceKind::Texture || kind == ResourceKind::Material) && IsGltf(ctx.file);
+}
+
+// "key=N&key=N" into values; false on anything else (unknown keys, bad numbers, repeats).
+struct FragmentKey {
+    const char* name;
+    i32 value = -1;
+};
+bool ParseFragment(std::string_view fragment, std::span<FragmentKey> keys) {
+    while (!fragment.empty()) {
+        const usize amp = fragment.find('&');
+        const std::string_view part = fragment.substr(0, amp);
+        fragment = amp == std::string_view::npos ? std::string_view{} : fragment.substr(amp + 1);
+        const usize eq = part.find('=');
+        if (eq == std::string_view::npos || eq + 1 >= part.size() || part.size() - eq - 1 > 7) return false;
+        FragmentKey* key = nullptr;
+        for (FragmentKey& k : keys)
+            if (part.substr(0, eq) == k.name) key = &k;
+        if (!key || key->value >= 0) return false;
+        i32 v = 0;
+        for (char c : part.substr(eq + 1)) {
+            if (c < '0' || c > '9') return false;
+            v = v * 10 + (c - '0');
+        }
+        key->value = v;
+    }
+    return true;
+}
+
+Result FragmentError(LoadContext& ctx, std::string& e, const char* expected) {
+    e = ctx.fragment.empty() ? std::string("select a part of the glTF file with ") + expected
+                             : "unknown fragment '#" + ctx.fragment + "' (expected " + expected + ")";
+    return {ErrorCode::InvalidArgument, e.c_str()};
 }
 
 GltfFileReader GltfReader(LoadContext& ctx) {
@@ -130,24 +164,39 @@ GltfFileReader GltfReader(LoadContext& ctx) {
 
 Result Parse(LoadContext& ctx, std::string_view b, MeshAsset& a, std::string& e) {
     if (EndsWithNoCase(ctx.file, ".obj")) return ParseObj(b, a, e);
-    i32 mesh = -1; // whole scene
-    if (!ctx.fragment.empty()) {
-        const std::string_view f = ctx.fragment;
-        char* end = nullptr;
-        const std::string digits(f.starts_with("mesh=") ? f.substr(5) : std::string_view{});
-        const long value = digits.empty() ? -1 : std::strtol(digits.c_str(), &end, 10);
-        if (value < 0 || value > 1000000 || !end || *end != '\0') {
-            e = "unknown fragment '#" + ctx.fragment + "' (expected #mesh=<index>)";
-            return {ErrorCode::InvalidArgument, e.c_str()};
-        }
-        mesh = i32(value);
-    }
-    return ParseGltf(b, GltfReader(ctx), a, e, mesh);
+    FragmentKey keys[] = {{"mesh"}, {"primitive"}}; // none: the whole scene
+    if (!ParseFragment(ctx.fragment, keys) || (keys[1].value >= 0 && keys[0].value < 0))
+        return FragmentError(ctx, e, "#mesh=<index> or #mesh=<index>&primitive=<index>");
+    return ParseGltf(b, GltfReader(ctx), a, e, keys[0].value, keys[1].value);
 }
 Result Parse(LoadContext& ctx, std::string_view b, TextureAsset& a, std::string& e) {
-    return EndsWithNoCase(ctx.file, ".tga") ? ParseTga(b, a, e) : ParseImage(b, a, e);
+    if (EndsWithNoCase(ctx.file, ".tga")) return ParseTga(b, a, e);
+    if (!IsGltf(ctx.file)) return ParseImage(b, a, e);
+    FragmentKey keys[] = {{"image"}};
+    if (ctx.fragment.empty() || !ParseFragment(ctx.fragment, keys)) return FragmentError(ctx, e, "#image=<index>");
+    std::string encoded;
+    WASP_TRY(ParseGltfImage(b, GltfReader(ctx), keys[0].value, encoded, e));
+    return ParseImage(encoded, a, e);
 }
-Result Parse(LoadContext&, std::string_view b, MaterialAsset& a, std::string& e) { return ParseMaterial(b, a, e); }
+Result Parse(LoadContext& ctx, std::string_view b, MaterialAsset& a, std::string& e) {
+    if (!IsGltf(ctx.file)) return ParseMaterial(b, a, e);
+    FragmentKey keys[] = {{"material"}};
+    if (ctx.fragment.empty() || !ParseFragment(ctx.fragment, keys)) return FragmentError(ctx, e, "#material=<index>");
+    GltfMaterialInfo info;
+    WASP_TRY(ParseGltfMaterial(b, GltfReader(ctx), keys[0].value, info, e));
+    a.baseColor = info.baseColor;
+    if (info.image >= 0) {
+        a.baseTexture = ctx.file + "#image=" + std::to_string(info.image);
+    } else if (!info.imageUri.empty()) {
+        const usize slash = ctx.file.rfind('/');
+        const std::string folder = slash == std::string::npos ? std::string() : ctx.file.substr(0, slash + 1);
+        if (!ResourceManager::NormalizePath(folder + info.imageUri, a.baseTexture) || a.baseTexture.starts_with(kBuiltinPrefix)) {
+            e = "glTF image '" + info.imageUri + "' is outside the content directory";
+            return {ErrorCode::InvalidArgument, e.c_str()};
+        }
+    }
+    return Result::Ok();
+}
 Result Parse(LoadContext&, std::string_view b, AudioClipAsset& a, std::string& e) { return ParseWav(b, a, e); }
 Result Parse(LoadContext&, std::string_view b, FontAsset& a, std::string& e) { return ParseFont(b, a, e); }
 Result Parse(LoadContext& ctx, std::string_view b, PrefabAsset& a, std::string& e) {
@@ -164,8 +213,8 @@ Result Parse(LoadContext& ctx, std::string_view b, PrefabAsset& a, std::string& 
 }
 
 constexpr std::string_view kMeshExtensions[] = {".obj", ".gltf", ".glb"};
-constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg"};
-constexpr std::string_view kMaterialExtensions[] = {".wmat"};
+constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg", ".gltf", ".glb"};
+constexpr std::string_view kMaterialExtensions[] = {".wmat", ".gltf", ".glb"};
 constexpr std::string_view kAudioExtensions[] = {".wav"};
 constexpr std::string_view kFontExtensions[] = {".ttf", ".otf", ".ttc"};
 constexpr std::string_view kPrefabExtensions[] = {".wprefab", ".gltf", ".glb"};

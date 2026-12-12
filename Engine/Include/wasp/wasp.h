@@ -231,7 +231,8 @@ WASP_C_API const char* wasp_engine_renderer_name(const WaspEngine* engine);
  * content directory: relative, '/'-separated, never leaving the directory.
  * "builtin:cube|plane|sphere" are engine meshes. Formats: meshes .obj .gltf .glb; textures
  * .tga .png .jpg; materials .wmat; audio clips .wav; fonts .ttf .otf .ttc
- * (Docs/Architecture/Resources.md). */
+ * (Docs/Architecture/Resources.md). Parts of a glTF file are named after '#':
+ * "a.glb#mesh=0", "#mesh=0&primitive=1", "#material=2", "#image=0". */
 
 /* UTF-8 folder for relative asset paths (default: the working directory). */
 WASP_C_API WaspResult wasp_resources_set_content_directory(WaspEngine* engine, const char* directory);
