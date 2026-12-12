@@ -12,6 +12,8 @@ paths stored in object fields into loaded data.
 | Mesh (`MeshObject::mesh`) | `builtin:cube`, `builtin:plane`, `builtin:sphere` | `.obj` |
 | Material (`MeshObject::material`) | `builtin:default` (white, no texture) | `.wmat` |
 | Texture (from materials) | `builtin:white`, `builtin:black`, `builtin:checker` | `.tga`, `.png`, `.jpg`, `.jpeg` |
+| Audio clip (`AudioEmitter::clip`) | `builtin:silence` | `.wav` |
+| Font (`GuiText::font`) | none: an empty path is an error | `.ttf`, `.otf`, `.ttc` (first font) |
 
 File paths are relative to the content directory (`EngineConfig::contentDirectory`,
 `wasp_resources_set_content_directory`). They are normalized (`\` to `/`, `.`
@@ -55,10 +57,20 @@ directory are refused (`INVALID_ARGUMENT`).
   ```
 
   `#` starts a comment, and unknown keys are skipped with a warning.
+- **WAV** (own decoder, [ADR 0017](../Decisions/0017-audio-clips-and-fonts.md)):
+  integer PCM 8/16/24/32-bit, float 32/64-bit, WAVE_FORMAT_EXTENSIBLE; any
+  channel count up to 32. Data: `AudioClipAsset` (interleaved `f32` in
+  [-1, 1], sample rate, channels), decoded in full at load.
+- **TrueType / OpenType**: through TheForge's bundled `stb_truetype`, after
+  the table directory is checked against the file size. Data: `FontAsset` (the
+  file plus vertical metrics). `BakeFontAtlas(font, pixelHeight, atlas)` gives
+  an alpha atlas of ASCII and Latin-1 with glyph rectangles, offsets and
+  advances. `MeasureText` gives the width of a UTF-8 line.
 
 C ABI: `wasp_resources_set_content_directory`, `wasp_resources_mesh_info`,
 `wasp_resources_reload`, `wasp_resources_set_async_loading`,
-`wasp_resources_pending_count`, `wasp_resources_wait_all`.
+`wasp_resources_pending_count`, `wasp_resources_wait_all`,
+`wasp_resources_audio_clip_info`, `wasp_resources_measure_text`.
 
 ## Renderer contract
 
@@ -72,5 +84,6 @@ headless runs report bad ones.
 
 ## Next
 
-Audio clips and fonts; materials as
-reflected, inspectable objects; asset import and cooking; glTF.
+Compressed audio and streaming (with the audio system); kerning, shaping and
+SDF text (with the GUI system); materials as reflected, inspectable objects;
+asset import and cooking; glTF.

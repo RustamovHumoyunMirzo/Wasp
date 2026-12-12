@@ -19,7 +19,8 @@ interface** of Wasp3D.
   Android, call `wasp_android_set_activity` before `wasp_engine_create`.
 - Native game modules: `wasp_engine_create_with_modules` (C++ libraries, ADR 0013).
 - Resources: `wasp_resources_set_content_directory`, `wasp_resources_mesh_info`,
-  `wasp_resources_reload` (see `Docs/Architecture/Resources.md`).
+  `wasp_resources_reload`, `wasp_resources_audio_clip_info`,
+  `wasp_resources_measure_text` (see `Docs/Architecture/Resources.md`).
 - Scene files: `wasp_scene_save_text` / `load_text` / `save_file` / `load_file`,
   binary `wasp_scene_save_binary` / `load_binary` / `save_binary_file`
   (see `Docs/Architecture/Serialization.md`). Buffer-returning functions report

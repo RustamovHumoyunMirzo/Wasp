@@ -5,6 +5,12 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- Audio clip resources: WAV (PCM 8/16/24/32-bit, float, extensible) decoded to
+  float samples by our own decoder; `builtin:silence` (ADR 0017).
+- Font resources: TTF/OTF/TTC through the `stb_truetype` bundled with TheForge,
+  with the table directory validated first; `BakeFontAtlas` (ASCII + Latin-1
+  alpha atlas) and `MeasureText` (ADR 0017).
+- C ABI: `wasp_resources_audio_clip_info`, `wasp_resources_measure_text`.
 - PNG and JPEG textures through the `stb_image` bundled with TheForge (ADR 0016;
   static, wrapped, PNG/JPEG only, size checked before decoding). Listed in
   `Docs/ThirdParty.md`.

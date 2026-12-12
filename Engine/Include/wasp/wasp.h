@@ -229,7 +229,9 @@ WASP_C_API const char* wasp_engine_renderer_name(const WaspEngine* engine);
 /* ------------------------------------------------------------------------- */
 /* Asset paths stored in object fields (MeshObject "mesh") resolve against the
  * content directory: relative, '/'-separated, never leaving the directory.
- * "builtin:cube|plane|sphere" are engine meshes. Formats: .obj (more later). */
+ * "builtin:cube|plane|sphere" are engine meshes. Formats: meshes .obj; textures
+ * .tga .png .jpg; materials .wmat; audio clips .wav; fonts .ttf .otf .ttc
+ * (Docs/Architecture/Resources.md). */
 
 /* UTF-8 folder for relative asset paths (default: the working directory). */
 WASP_C_API WaspResult wasp_resources_set_content_directory(WaspEngine* engine, const char* directory);
@@ -237,9 +239,9 @@ WASP_C_API WaspResult wasp_resources_set_content_directory(WaspEngine* engine, c
  * A path that failed once keeps failing until wasp_resources_reload. */
 WASP_C_API WaspResult wasp_resources_mesh_info(WaspEngine* engine, const char* path, uint32_t* outVertexCount,
                                                uint32_t* outIndexCount);
-/* Re-reads a resource (any kind loaded under 'path': mesh, texture .tga,
- * material .wmat) from disk (hot reload); renderers pick up the new data on the
- * next frame. On failure the previous data stays in use. */
+/* Re-reads a resource (any kind loaded under 'path') from disk (hot reload);
+ * renderers pick up the new data on the next frame. On failure the previous
+ * data stays in use. */
 WASP_C_API WaspResult wasp_resources_reload(WaspEngine* engine, const char* path);
 /* Resources the renderer needs load on a background thread by default and appear
  * when ready (wasp_engine_tick publishes them). Non-zero 'enabled' keeps that;
@@ -249,6 +251,15 @@ WASP_C_API WaspResult wasp_resources_set_async_loading(WaspEngine* engine, int32
 WASP_C_API uint32_t wasp_resources_pending_count(const WaspEngine* engine);
 /* Blocks until every pending load has finished, and publishes the results. */
 WASP_C_API void wasp_resources_wait_all(WaspEngine* engine);
+/* Loads the audio clip if needed (.wav; "" is builtin:silence) and reports its
+ * format. Any out pointer may be NULL. Frames = samples per channel. */
+WASP_C_API WaspResult wasp_resources_audio_clip_info(WaspEngine* engine, const char* path, uint32_t* outSampleRate,
+                                                     uint32_t* outChannels, uint64_t* outFrameCount);
+/* Loads the font if needed and writes the advance width in pixels of one line
+ * of UTF-8 'text' set at 'pixelHeight' (1..512; ascent to descent) to *outWidth.
+ * Fonts have no default: an empty path fails. */
+WASP_C_API WaspResult wasp_resources_measure_text(WaspEngine* engine, const char* fontPath, const char* text,
+                                                  float pixelHeight, float* outWidth);
 
 /* ------------------------------------------------------------------------- */
 /* Scenes and objects                                                        */

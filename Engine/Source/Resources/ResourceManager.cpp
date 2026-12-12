@@ -4,7 +4,9 @@
 
 #include <Wasp3D/Core/Log.h>
 
+#include "AudioLoader.h"
 #include "BuiltinMeshes.h"
+#include "FontLoader.h"
 #include "MaterialLoader.h"
 #include "ObjLoader.h"
 #include "Platform/FileSystem.h"
@@ -40,9 +42,11 @@ void MeshAsset::ComputeBounds() {
 namespace {
 
 constexpr std::string_view kBuiltinPrefix = "builtin:";
-constexpr const char* kKindNames[] = {"mesh", "texture", "material"};
-constexpr const char* kKindTitles[] = {"Mesh", "Texture", "Material"};
-constexpr std::string_view kDefaults[] = {"builtin:cube", "builtin:white", "builtin:default"};
+constexpr const char* kKindNames[] = {"mesh", "texture", "material", "audio clip", "font"};
+constexpr const char* kKindTitles[] = {"Mesh", "Texture", "Material", "Audio clip", "Font"};
+// What an empty path means per kind (empty: no default, the request fails).
+constexpr std::string_view kDefaults[] = {"builtin:cube", "builtin:white", "builtin:default", "builtin:silence", ""};
+static_assert(std::size(kKindNames) == usize(ResourceKind::Count) && std::size(kDefaults) == usize(ResourceKind::Count));
 
 bool EndsWithNoCase(std::string_view s, std::string_view suffix) {
     if (s.size() < suffix.size()) return false;
@@ -79,43 +83,40 @@ LoadOutput Fail(ErrorCode code, std::string message) {
     return out;
 }
 
-// Pure: reads and decodes. Safe on the loader thread (touches no shared state).
-LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::string& fullPath) {
+// Per kind: built-in names, file extensions (lower case) and the decoder.
+bool MakeBuiltin(std::string_view n, MeshAsset& a) { return MakeBuiltinMesh(n, a); }
+bool MakeBuiltin(std::string_view n, TextureAsset& a) { return MakeBuiltinTexture(n, a); }
+bool MakeBuiltin(std::string_view n, MaterialAsset& a) { return MakeBuiltinMaterial(n, a); }
+bool MakeBuiltin(std::string_view n, AudioClipAsset& a) { return MakeBuiltinAudioClip(n, a); }
+bool MakeBuiltin(std::string_view, FontAsset&) { return false; } // none yet (needs a font licensed for embedding)
+
+Result Parse(std::string_view, std::string_view b, MeshAsset& a, std::string& e) { return ParseObj(b, a, e); }
+Result Parse(std::string_view path, std::string_view b, TextureAsset& a, std::string& e) {
+    return EndsWithNoCase(path, ".tga") ? ParseTga(b, a, e) : ParseImage(b, a, e);
+}
+Result Parse(std::string_view, std::string_view b, MaterialAsset& a, std::string& e) { return ParseMaterial(b, a, e); }
+Result Parse(std::string_view, std::string_view b, AudioClipAsset& a, std::string& e) { return ParseWav(b, a, e); }
+Result Parse(std::string_view, std::string_view b, FontAsset& a, std::string& e) { return ParseFont(b, a, e); }
+
+constexpr std::string_view kMeshExtensions[] = {".obj"};
+constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg"};
+constexpr std::string_view kMaterialExtensions[] = {".wmat"};
+constexpr std::string_view kAudioExtensions[] = {".wav"};
+constexpr std::string_view kFontExtensions[] = {".ttf", ".otf", ".ttc"};
+constexpr std::span<const std::string_view> kExtensions[] = {kMeshExtensions, kTextureExtensions, kMaterialExtensions, kAudioExtensions,
+                                                             kFontExtensions};
+static_assert(std::size(kExtensions) == usize(ResourceKind::Count));
+
+template <class A>
+LoadOutput LoadTyped(const std::string& path, const std::string& fullPath) {
+    constexpr ResourceKind kind = ResourceKindOf<A>::kKind;
+    auto asset = std::make_shared<A>();
     if (path.starts_with(kBuiltinPrefix)) {
-        bool ok = false;
-        std::shared_ptr<void> data;
-        switch (kind) {
-        case ResourceKind::Mesh: {
-            auto a = std::make_shared<MeshAsset>();
-            ok = MakeBuiltinMesh(path, *a);
-            data = a;
-            break;
-        }
-        case ResourceKind::Texture: {
-            auto a = std::make_shared<TextureAsset>();
-            ok = MakeBuiltinTexture(path, *a);
-            data = a;
-            break;
-        }
-        case ResourceKind::Material: {
-            auto a = std::make_shared<MaterialAsset>();
-            ok = MakeBuiltinMaterial(path, *a);
-            data = a;
-            break;
-        }
-        case ResourceKind::Count: break;
-        }
-        if (!ok) return Fail(ErrorCode::NotFound, "unknown built-in " + std::string(kKindNames[usize(kind)]) + " '" + path + "'");
+        if (!MakeBuiltin(path, *asset)) return Fail(ErrorCode::NotFound, "unknown built-in " + std::string(kKindNames[usize(kind)]) + " '" + path + "'");
         LoadOutput out;
-        out.data = std::move(data);
+        out.data = std::move(asset);
         return out;
     }
-
-    // Supported file extensions per kind (lower case).
-    static constexpr std::string_view kMeshExtensions[] = {".obj"};
-    static constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg"};
-    static constexpr std::string_view kMaterialExtensions[] = {".wmat"};
-    static constexpr std::span<const std::string_view> kExtensions[] = {kMeshExtensions, kTextureExtensions, kMaterialExtensions};
     const auto& extensions = kExtensions[usize(kind)];
     if (std::none_of(extensions.begin(), extensions.end(), [&](std::string_view e) { return EndsWithNoCase(path, e); })) {
         std::string list;
@@ -124,27 +125,20 @@ LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::stri
     }
     std::string bytes;
     if (Result r = ReadFile(fullPath.c_str(), bytes); !r.IsOk()) return Fail(r.Code(), "'" + fullPath + "': " + r.Message());
-
     std::string error;
+    const Result r = Parse(path, bytes, *asset, error);
+    if (!r.IsOk()) error = "'" + path + "': " + (error.empty() ? std::string(r.Message()) : error);
+    return Finish(std::move(asset), r, error);
+}
+
+// Pure: reads and decodes. Safe on the loader thread (touches no shared state).
+LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::string& fullPath) {
     switch (kind) {
-    case ResourceKind::Mesh: {
-        auto a = std::make_shared<MeshAsset>();
-        const Result r = ParseObj(bytes, *a, error);
-        if (!r.IsOk()) error = "'" + path + "': " + error;
-        return Finish(std::move(a), r, error);
-    }
-    case ResourceKind::Texture: {
-        auto a = std::make_shared<TextureAsset>();
-        const Result r = EndsWithNoCase(path, ".tga") ? ParseTga(bytes, *a, error) : ParseImage(bytes, *a, error);
-        if (!r.IsOk()) error = "'" + path + "': " + error;
-        return Finish(std::move(a), r, error);
-    }
-    case ResourceKind::Material: {
-        auto a = std::make_shared<MaterialAsset>();
-        const Result r = ParseMaterial(bytes, *a, error);
-        if (!r.IsOk()) error = "'" + path + "': " + error;
-        return Finish(std::move(a), r, error);
-    }
+    case ResourceKind::Mesh: return LoadTyped<MeshAsset>(path, fullPath);
+    case ResourceKind::Texture: return LoadTyped<TextureAsset>(path, fullPath);
+    case ResourceKind::Material: return LoadTyped<MaterialAsset>(path, fullPath);
+    case ResourceKind::AudioClip: return LoadTyped<AudioClipAsset>(path, fullPath);
+    case ResourceKind::Font: return LoadTyped<FontAsset>(path, fullPath);
     case ResourceKind::Count: break;
     }
     return Fail(ErrorCode::Internal, "bad resource kind");
@@ -291,6 +285,11 @@ bool ResourceManager::NormalizePath(std::string_view path, std::string& out) {
 ResourceManager::RawHandle ResourceManager::RequestRaw(ResourceKind kind, std::string_view rawPath, bool wait, Result* result) {
     if (result) *result = Result::Ok();
     std::string path;
+    if (rawPath.empty() && kDefaults[usize(kind)].empty()) {
+        m_error = std::string("a ") + kKindNames[usize(kind)] + " path is required (there is no default " + kKindNames[usize(kind)] + ")";
+        if (result) *result = {ErrorCode::InvalidArgument, m_error.c_str()};
+        return {};
+    }
     if (!NormalizePath(rawPath.empty() ? kDefaults[usize(kind)] : rawPath, path)) {
         m_error = std::string(kKindNames[usize(kind)]) + " path '" + std::string(rawPath) +
                   "' must be relative to the content directory (no drive, no leading '/', no '..' above it)";

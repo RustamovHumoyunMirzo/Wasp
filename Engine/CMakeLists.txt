@@ -24,7 +24,9 @@ set(WASP3D_SOURCES
     Source/Reflection/TypeRegistry.cpp
     Source/Render/Null/NullRenderBackend.cpp
     Source/Render/RenderBackendFactory.cpp
+    Source/Resources/AudioLoader.cpp
     Source/Resources/BuiltinMeshes.cpp
+    Source/Resources/FontLoader.cpp
     Source/Resources/MaterialLoader.cpp
     Source/Resources/ObjLoader.cpp
     Source/Resources/ResourceManager.cpp
@@ -58,11 +60,11 @@ target_compile_definitions(Wasp3D
             $<$<BOOL:${WASP_WITH_THEFORGE}>:WASP_WITH_THEFORGE=1>)
 target_link_libraries(Wasp3D PRIVATE Wasp::CompileOptions ${CMAKE_DL_LIBS})
 
-# stb_image (PNG/JPEG decoding, ADR 0016): the copy bundled with TheForge, which
+# stb_image (PNG/JPEG, ADR 0016) and stb_truetype (fonts, ADR 0017): the copies bundled with TheForge, which
 # is in the source tree in every configuration (with or without the TheForge
 # renderer). Third-party code: its own object library, without the engine's
 # warnings-as-errors flags. Its objects become part of Wasp3D.
-add_library(wasp_stb_image OBJECT Source/Resources/StbImage.c)
+add_library(wasp_stb_image OBJECT Source/Resources/StbImage.c Source/Resources/StbTrueType.c)
 target_include_directories(wasp_stb_image PRIVATE
     "${PROJECT_SOURCE_DIR}/ThirdParty/TheForge/Common_3/Utilities/ThirdParty/OpenSource/Nothings")
 set_target_properties(wasp_stb_image PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden FOLDER "ThirdParty")

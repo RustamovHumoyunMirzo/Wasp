@@ -10,7 +10,8 @@
 //   "Meshes/crate.obj"      relative to the content directory, '/' separators;
 //                           absolute paths and ".." that leave it are refused
 //
-// Kinds: MeshAsset (.obj), TextureAsset (.tga), MaterialAsset (.wmat).
+// Kinds: MeshAsset (.obj), TextureAsset (.tga .png .jpg), MaterialAsset (.wmat),
+// AudioClipAsset (.wav), FontAsset (.ttf .otf).
 // Each path is loaded at most once per kind. Request() is asynchronous (a
 // background thread reads and decodes; Update() publishes results on the
 // engine thread, called by Engine::Tick); Load() is synchronous. A failed load
@@ -43,7 +44,52 @@ struct MaterialAsset {
     std::string baseTexture;             // texture path; empty: white
 };
 
-enum class ResourceKind : u8 { Mesh, Texture, Material, Count };
+// PCM audio, decoded once at load: 32-bit float samples in [-1, 1],
+// interleaved by channel (frame = one sample per channel).
+struct AudioClipAsset {
+    u32 sampleRate = 0;
+    u32 channels = 0;
+    std::vector<f32> samples;
+
+    u64 FrameCount() const { return channels ? samples.size() / channels : 0; }
+    f64 DurationSeconds() const { return sampleRate ? f64(FrameCount()) / sampleRate : 0.0; }
+};
+
+// A TrueType/OpenType font file (.ttf/.otf). Glyphs are rasterized on demand
+// for the pixel size a GUI needs (BakeFontAtlas). Vertical metrics are in font
+// units; multiply by FontScale(font, pixelHeight).
+struct FontAsset {
+    std::vector<u8> data; // the file, read in place by the rasterizer
+    i32 ascent = 0;       // above the baseline (positive)
+    i32 descent = 0;      // below the baseline (negative)
+    i32 lineGap = 0;
+};
+
+struct FontGlyph {
+    u32 codepoint = 0;
+    u16 x = 0, y = 0, width = 0, height = 0; // rectangle in the atlas
+    f32 offsetX = 0, offsetY = 0;           // from the pen position to the rectangle's top-left (y down)
+    f32 advance = 0;                        // pen advance in pixels
+};
+
+// Alpha-only glyph atlas at one pixel size: ASCII and Latin-1 (U+0020-U+007E, U+00A0-U+00FF).
+struct FontAtlas {
+    f32 pixelHeight = 0;
+    f32 ascent = 0, descent = 0, lineGap = 0; // pixels
+    u32 width = 0, height = 0;
+    std::vector<u8> alpha;          // width * height coverage values
+    std::vector<FontGlyph> glyphs;  // sorted by codepoint
+    WASP_API const FontGlyph* Find(u32 codepoint) const;
+};
+
+// Scale from font units to pixels for a line height of 'pixelHeight'.
+WASP_API f32 FontScale(const FontAsset& font, f32 pixelHeight);
+// Rasterizes the atlas (pixelHeight 1..512). Thread-safe. The atlas grows up to 4096x4096.
+WASP_API Result BakeFontAtlas(const FontAsset& font, f32 pixelHeight, FontAtlas& out);
+// Advance width of UTF-8 text in pixels (one line, no kerning yet).
+WASP_API f32 MeasureText(const FontAsset& font, std::string_view utf8, f32 pixelHeight);
+
+enum class ResourceKind : u8 { Mesh, Texture, Material, AudioClip, Font, Count };
 enum class LoadState : u8 { None, Loading, Ready, Failed };
 
 template <class Asset>
@@ -51,6 +97,8 @@ struct ResourceKindOf;
 template <> struct ResourceKindOf<MeshAsset> { static constexpr ResourceKind kKind = ResourceKind::Mesh; };
 template <> struct ResourceKindOf<TextureAsset> { static constexpr ResourceKind kKind = ResourceKind::Texture; };
 template <> struct ResourceKindOf<MaterialAsset> { static constexpr ResourceKind kKind = ResourceKind::Material; };
+template <> struct ResourceKindOf<AudioClipAsset> { static constexpr ResourceKind kKind = ResourceKind::AudioClip; };
+template <> struct ResourceKindOf<FontAsset> { static constexpr ResourceKind kKind = ResourceKind::Font; };
 
 template <class Asset>
 struct ResourceHandle {
@@ -62,6 +110,8 @@ struct ResourceHandle {
 using MeshHandle = ResourceHandle<MeshAsset>;
 using TextureHandle = ResourceHandle<TextureAsset>;
 using MaterialHandle = ResourceHandle<MaterialAsset>;
+using AudioClipHandle = ResourceHandle<AudioClipAsset>;
+using FontHandle = ResourceHandle<FontAsset>;
 
 class WASP_API ResourceManager : NonCopyable {
 public:

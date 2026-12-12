@@ -154,6 +154,29 @@ void wasp_resources_wait_all(WaspEngine* engine) {
     if (engine) FromC(engine)->Resources().WaitForAll();
 }
 
+WaspResult wasp_resources_audio_clip_info(WaspEngine* engine, const char* path, uint32_t* outSampleRate, uint32_t* outChannels,
+                                          uint64_t* outFrameCount) {
+    WASP_CHECK_ARG(engine && path);
+    ResourceManager& resources = FromC(engine)->Resources();
+    AudioClipHandle handle;
+    if (Result r = resources.Load(path, handle); !r.IsOk()) return Report(r);
+    const AudioClipAsset* clip = resources.Get(handle);
+    if (outSampleRate) *outSampleRate = clip->sampleRate;
+    if (outChannels) *outChannels = clip->channels;
+    if (outFrameCount) *outFrameCount = clip->FrameCount();
+    return WASP_OK;
+}
+
+WaspResult wasp_resources_measure_text(WaspEngine* engine, const char* fontPath, const char* text, float pixelHeight, float* outWidth) {
+    WASP_CHECK_ARG(engine && fontPath && text && outWidth);
+    WASP_CHECK_ARG(pixelHeight >= 1.f && pixelHeight <= 512.f);
+    ResourceManager& resources = FromC(engine)->Resources();
+    FontHandle handle;
+    if (Result r = resources.Load(fontPath, handle); !r.IsOk()) return Report(r);
+    *outWidth = MeasureText(*resources.Get(handle), text, pixelHeight);
+    return WASP_OK;
+}
+
 WaspResult wasp_engine_render_stats(const WaspEngine* engine, WaspRenderStats* outStats) {
     WASP_CHECK_ARG(engine && outStats);
     const RenderStats& s = FromC(const_cast<WaspEngine*>(engine))->Renderer().Stats();

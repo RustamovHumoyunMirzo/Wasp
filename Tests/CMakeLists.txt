@@ -11,7 +11,8 @@ wasp_add_test(WaspTests SOURCES
     TestScripting.cpp
     TestSerialization.cpp
     TestGameModules.cpp
-    TestResources.cpp)
+    TestResources.cpp
+    TestAudioAndFonts.cpp)
 
 # Native game module used by TestGameModules.cpp: loaded from the bin folder in
 # shared builds, linked in static builds.
