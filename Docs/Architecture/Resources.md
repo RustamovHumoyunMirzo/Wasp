@@ -11,7 +11,7 @@ paths stored in object fields into loaded data.
 |---|---|---|
 | Mesh (`MeshObject::mesh`) | `builtin:cube`, `builtin:plane`, `builtin:sphere` | `.obj` |
 | Material (`MeshObject::material`) | `builtin:default` (white, no texture) | `.wmat` |
-| Texture (from materials) | `builtin:white`, `builtin:black`, `builtin:checker` | `.tga` |
+| Texture (from materials) | `builtin:white`, `builtin:black`, `builtin:checker` | `.tga`, `.png`, `.jpg`, `.jpeg` |
 
 File paths are relative to the content directory (`EngineConfig::contentDirectory`,
 `wasp_resources_set_content_directory`). They are normalized (`\` to `/`, `.`
@@ -42,8 +42,10 @@ directory are refused (`INVALID_ARGUMENT`).
   allowed). Faces without normals get flat normals; v is flipped to top-down
   UVs. Other statements are ignored. Data: `MeshAsset` (`MeshVertex {position,
   normal, uv}`, `u32` indices, counter-clockwise front faces, bounds).
-- **TGA**: true-color 24/32-bit and 8-bit grayscale, uncompressed or RLE, any
-  origin. Data: `TextureAsset` (RGBA8, sRGB by default, a full box-filtered mip chain).
+- **TGA** (own decoder): true-color 24/32-bit and 8-bit grayscale, uncompressed
+  or RLE, any origin. **PNG / JPEG**: through TheForge's bundled `stb_image`
+  ([ADR 0016](../Decisions/0016-stb-image-for-png-jpeg.md)). Images are at most
+  16384 pixels per side, checked from the header before decoding. Data: `TextureAsset` (RGBA8, sRGB by default, a full box-filtered mip chain).
 - **Material** (`.wmat`):
 
   ```
@@ -70,5 +72,5 @@ headless runs report bad ones.
 
 ## Next
 
-Audio clips and fonts; PNG/JPEG (decoder dependency decision); materials as
+Audio clips and fonts; materials as
 reflected, inspectable objects; asset import and cooking; glTF.

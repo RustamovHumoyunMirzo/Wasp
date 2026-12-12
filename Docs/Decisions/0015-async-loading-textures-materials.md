@@ -25,7 +25,7 @@ A material is what `MeshObject::material` names; until now the field was not use
   Its format is TGA (uncompressed and RLE), with our own decoder. Built-ins
   are `builtin:white`, `builtin:black` and `builtin:checker`. PNG and JPEG need a
   decoder dependency, which is a separate decision (`stb_image` is already in
-  the tree, inside TheForge).
+  the tree, inside TheForge; done in ADR 0016).
 - Materials: a small text file (`.wmat`: `baseColor`, `baseTexture`), versioned
   like scenes, with unknown keys skipped. `builtin:default` is white with no texture.
 - Rendering: `ResolveMeshObject` (shared by all backends) gives a mesh, a

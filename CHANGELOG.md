@@ -5,6 +5,9 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- PNG and JPEG textures through the `stb_image` bundled with TheForge (ADR 0016;
+  static, wrapped, PNG/JPEG only, size checked before decoding). Listed in
+  `Docs/ThirdParty.md`.
 - Asynchronous resource loading, textures and materials (ADR 0015): generic
   `ResourceManager` (`Request`/`Load`/`Reload`/`Unload` for meshes, textures,
   materials; background loader thread, `Update` in `Engine::Tick`,

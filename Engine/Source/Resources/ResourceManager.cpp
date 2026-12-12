@@ -15,6 +15,7 @@
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <utility>
 
@@ -110,10 +111,17 @@ LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::stri
         return out;
     }
 
-    static constexpr std::string_view kExtensions[] = {".obj", ".tga", ".wmat"};
-    if (!EndsWithNoCase(path, kExtensions[usize(kind)]))
-        return Fail(ErrorCode::NotSupported, "'" + path + "': unsupported " + kKindNames[usize(kind)] + " format (supported: " +
-                                                 std::string(kExtensions[usize(kind)]) + ")");
+    // Supported file extensions per kind (lower case).
+    static constexpr std::string_view kMeshExtensions[] = {".obj"};
+    static constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg"};
+    static constexpr std::string_view kMaterialExtensions[] = {".wmat"};
+    static constexpr std::span<const std::string_view> kExtensions[] = {kMeshExtensions, kTextureExtensions, kMaterialExtensions};
+    const auto& extensions = kExtensions[usize(kind)];
+    if (std::none_of(extensions.begin(), extensions.end(), [&](std::string_view e) { return EndsWithNoCase(path, e); })) {
+        std::string list;
+        for (std::string_view e : extensions) list += (list.empty() ? "" : ", ") + std::string(e);
+        return Fail(ErrorCode::NotSupported, "'" + path + "': unsupported " + kKindNames[usize(kind)] + " format (supported: " + list + ")");
+    }
     std::string bytes;
     if (Result r = ReadFile(fullPath.c_str(), bytes); !r.IsOk()) return Fail(r.Code(), "'" + fullPath + "': " + r.Message());
 
@@ -127,7 +135,7 @@ LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::stri
     }
     case ResourceKind::Texture: {
         auto a = std::make_shared<TextureAsset>();
-        const Result r = ParseTga(bytes, *a, error);
+        const Result r = EndsWithNoCase(path, ".tga") ? ParseTga(bytes, *a, error) : ParseImage(bytes, *a, error);
         if (!r.IsOk()) error = "'" + path + "': " + error;
         return Finish(std::move(a), r, error);
     }

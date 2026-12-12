@@ -22,6 +22,7 @@ Before linking any of it into Wasp, check its license here.
 | NVIDIA NVAPI (`nvapi64.lib`) | NVIDIA proprietary | **not linked**: replaced by `Engine/Source/Render/TheForge/TheForgeVendorStubs.c` |
 | Microsoft WinPixEventRuntime | Microsoft proprietary | **not linked**: replaced by the same stubs (no PIX markers) |
 | `dxil.dll` (DXC signing) | Microsoft proprietary | not shipped; only TheForge's build-time shader compiler uses it, from the submodule |
+| stb_image v2.16 (`Common_3/Utilities/ThirdParty/OpenSource/Nothings/stb_image.h`) | Public domain / MIT (dual) | PNG/JPEG texture decoding; compiled into `Wasp3D` in **every** configuration, also without the TheForge renderer (`Engine/Source/Resources/StbImage.c`, ADR 0016) |
 | volk (Vulkan loader shim) | MIT | compiled into `Wasp3D` (Vulkan builds) |
 | Vulkan Memory Allocator | MIT | compiled into `Wasp3D` (Vulkan builds) |
 | Vulkan headers | Apache-2.0 (or MIT) | compile time |

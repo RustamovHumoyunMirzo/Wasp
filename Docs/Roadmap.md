@@ -33,7 +33,8 @@
 - [x] Native game modules (ADR 0013): C++ types and behaviors from a game library (or linked, static builds), ABI-tag checked
 - [x] Resource system, first slice (ADR 0014): `ResourceManager`, portable asset paths, OBJ meshes, built-ins as resources, hot reload, renderer uploads
 - [x] Async loading, textures (TGA, mips), materials (`.wmat`), textured rendering (ADR 0015)
-- [ ] Resource system, next: audio clips, fonts, PNG/JPEG (dependency decision)
+- [x] PNG/JPEG textures via TheForge's bundled stb_image (ADR 0016)
+- [ ] Resource system, next: audio clips, fonts
 - [ ] Asset pipeline: import and cook (binary meshes, text to binary scenes), glTF (dependency ADR)
 
 ## M3: First real scripting language

@@ -2,8 +2,12 @@
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 #include "TextureLoader.h"
 
+#include "StbImage.h"
+
 #include <algorithm>
+#include <climits>
 #include <cstring>
+#include <mutex>
 
 namespace wasp {
 namespace {
@@ -138,6 +142,40 @@ Result ParseTga(std::string_view data, TextureAsset& out, std::string& error) {
     out.width = width;
     out.height = height;
     out.mips.push_back(std::move(rgba));
+    GenerateMips(out);
+    return Result::Ok();
+}
+
+Result ParseImage(std::string_view data, TextureAsset& out, std::string& error) {
+    out = {};
+    if (data.size() > usize(INT_MAX)) {
+        error = "image file too large";
+        return {ErrorCode::InvalidArgument, error.c_str()};
+    }
+    // stb_image keeps its last error in a global: one decode at a time.
+    static std::mutex s_stbMutex;
+    std::lock_guard lock(s_stbMutex);
+    const auto* bytes = reinterpret_cast<const unsigned char*>(data.data());
+    const int length = int(data.size());
+    int width = 0, height = 0;
+    // Check the size from the header before decoding allocates anything.
+    if (!wasp_stbi_info(bytes, length, &width, &height)) {
+        error = std::string("image: ") + wasp_stbi_failure_reason();
+        return {ErrorCode::InvalidArgument, error.c_str()};
+    }
+    if (width <= 0 || height <= 0 || u32(width) > kMaxTextureSize || u32(height) > kMaxTextureSize) {
+        error = "image: bad image size (max " + std::to_string(kMaxTextureSize) + ")";
+        return {ErrorCode::InvalidArgument, error.c_str()};
+    }
+    unsigned char* pixels = wasp_stbi_load_rgba(bytes, length, &width, &height);
+    if (!pixels) {
+        error = std::string("image: ") + wasp_stbi_failure_reason();
+        return {ErrorCode::InvalidArgument, error.c_str()};
+    }
+    out.width = u32(width);
+    out.height = u32(height);
+    out.mips.emplace_back(pixels, pixels + usize(width) * usize(height) * 4);
+    wasp_stbi_free(pixels);
     GenerateMips(out);
     return Result::Ok();
 }

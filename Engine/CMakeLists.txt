@@ -57,6 +57,16 @@ target_compile_definitions(Wasp3D
     PRIVATE WASP_BUILDING_DLL WASP_VERSION_STRING="${PROJECT_VERSION}"
             $<$<BOOL:${WASP_WITH_THEFORGE}>:WASP_WITH_THEFORGE=1>)
 target_link_libraries(Wasp3D PRIVATE Wasp::CompileOptions ${CMAKE_DL_LIBS})
+
+# stb_image (PNG/JPEG decoding, ADR 0016): the copy bundled with TheForge, which
+# is in the source tree in every configuration (with or without the TheForge
+# renderer). Third-party code: its own object library, without the engine's
+# warnings-as-errors flags. Its objects become part of Wasp3D.
+add_library(wasp_stb_image OBJECT Source/Resources/StbImage.c)
+target_include_directories(wasp_stb_image PRIVATE
+    "${PROJECT_SOURCE_DIR}/ThirdParty/TheForge/Common_3/Utilities/ThirdParty/OpenSource/Nothings")
+set_target_properties(wasp_stb_image PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden FOLDER "ThirdParty")
+target_sources(Wasp3D PRIVATE $<TARGET_OBJECTS:wasp_stb_image>)
 if(WASP_WITH_THEFORGE)
     # The only engine sources that see TheForge (rule: no graphics API types
     # outside Engine/Source/Render/<Backend>/).
