@@ -17,6 +17,7 @@ has its own glTF importer instead (ADR 0018).
 | Component | License | How Wasp uses it |
 |---|---|---|
 | TheForge utilities bundled in the compiled sources (bstrlib, lz4, zstd, stb_ds, cpu_features, D3D12 Memory Allocator, tinyimageformat) | BSD / MIT / Apache-2.0 family | compiled into `Wasp3D` |
+| zstd (bundled with TheForge, `Common_3/Utilities/ThirdParty/OpenSource/zstd`) | BSD-3-Clause | decompresses KTX2 textures ([ADR 0021](Decisions/0021-ktx2-with-zstd.md)); in builds without TheForge, its decompressor sources are copied at configure time (one include replaced) and compiled into `Wasp3D` |
 | DirectX Shader Compiler (`dxcompiler.dll`) | University of Illinois/NCSA | linked (import library), shipped next to the binaries |
 | AMD GPU Services (`amd_ags_x64.dll`) | MIT | linked (import library), shipped next to the binaries |
 | D3D12 Agility SDK headers | MIT (`LICENSE-CODE.txt`) | compile time |

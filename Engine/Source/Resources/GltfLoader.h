@@ -10,6 +10,7 @@
 #include <Wasp3D/Core/Math.h>
 #include <Wasp3D/Core/Result.h>
 #include <Wasp3D/Resources/MeshAsset.h>
+#include <Wasp3D/Resources/ResourceManager.h>
 
 #include <functional>
 #include <string>
@@ -29,13 +30,32 @@ using GltfFileReader = std::function<Result(std::string_view relativeUri, std::s
 Result ParseGltf(std::string_view data, const GltfFileReader& readFile, MeshAsset& out, std::string& error, i32 mesh = -1,
                  i32 primitive = -1);
 
-// A material's metallic-roughness base color. The texture is either an image
-// embedded in the file (image >= 0: buffer view or data: URI) or an external
-// file (imageUri, percent-decoded, relative to the glTF file).
+// A texture of a material: an image embedded in the file (image >= 0: buffer
+// view or data: URI) or an external file (uri, percent-decoded, relative to
+// the glTF file). Neither: no texture.
+struct GltfTextureRef {
+    i32 image = -1;
+    std::string uri;
+    bool IsSet() const { return image >= 0 || !uri.empty(); }
+};
+// A glTF metallic-roughness material, with glTF's defaults. Textures that use
+// another UV set than TEXCOORD_0 are left out. The sampler is the base color
+// texture's (else the first texture's that has one).
 struct GltfMaterialInfo {
     Color baseColor{1.f, 1.f, 1.f, 1.f};
-    i32 image = -1;
-    std::string imageUri;
+    GltfTextureRef baseTexture;
+    f32 metallic = 1.f, roughness = 1.f;
+    GltfTextureRef metallicRoughnessTexture;
+    GltfTextureRef normalTexture;
+    f32 normalScale = 1.f;
+    GltfTextureRef occlusionTexture;
+    f32 occlusionStrength = 1.f;
+    Color emissive{0.f, 0.f, 0.f, 1.f}; // emissiveFactor x KHR_materials_emissive_strength
+    GltfTextureRef emissiveTexture;
+    AlphaMode alphaMode = AlphaMode::Opaque;
+    f32 alphaCutoff = 0.5f;
+    bool doubleSided = false;
+    SamplerSettings sampler;
 };
 Result ParseGltfMaterial(std::string_view data, const GltfFileReader& readFile, i32 material, GltfMaterialInfo& out, std::string& error);
 
@@ -61,6 +81,8 @@ struct GltfMeshInfo {
 struct GltfSceneInfo {
     std::vector<GltfNodeInfo> nodes;   // parents before children
     std::vector<GltfMeshInfo> meshes;  // every mesh of the file
+    usize materialCount = 0;
+    usize imageCount = 0;
 };
 Result ParseGltfScene(std::string_view data, const GltfFileReader& readFile, GltfSceneInfo& out, std::string& error);
 

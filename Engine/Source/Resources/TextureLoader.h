@@ -12,7 +12,8 @@
 
 namespace wasp {
 
-// "builtin:white", "builtin:black", "builtin:checker" (8x8 tiles, 64x64). False otherwise.
+// "builtin:white", "builtin:black", "builtin:normal" (flat normal map),
+// "builtin:checker" (8x8 tiles, 64x64). False otherwise.
 bool MakeBuiltinTexture(std::string_view name, TextureAsset& out);
 
 // On error, 'error' holds the reason and the Result points into it.

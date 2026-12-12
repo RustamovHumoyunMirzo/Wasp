@@ -122,16 +122,28 @@ Per frame, straight from the typed pools (TBA, no component lookups):
 2. Every active `MeshObject` with `visible`, grouped by mesh. `mesh` is a
    resource path (`Docs/Architecture/Resources.md`): `builtin:cube` (also for
    empty), `builtin:plane`, `builtin:sphere`, or an asset such as
-   `Meshes/pyramid.obj`, and `material` a `.wmat` (base color × texture). Meshes
-   and textures upload on first use and again after `Reload`. Objects whose
-   mesh is still loading or failed draw nothing; objects whose material or
-   texture is still loading draw untextured.
-3. One instanced draw per (camera, mesh, texture). Each texture has its own
-   `PerBatch` descriptor set (`Engine/Shaders/FSL/Wasp.srt.h`), sampled with
-   TheForge's static anisotropic sampler. Per-instance data (clip transform,
-   world 3x3, color) goes into a persistently mapped vertex stream, 128 bytes per
-   instance, up to 16384 instances per frame; the pass needs no descriptor sets.
-4. Simple directional lighting in the vertex shader.
+   `Meshes/pyramid.obj`, and `material` a `.wmat` or glTF material
+   (metallic-roughness PBR, [ADR 0022](../Decisions/0022-pbr-materials.md)).
+   Meshes and textures upload on first use and again after `Reload`. Objects
+   whose mesh is still loading or failed draw nothing; maps still loading use
+   the default (white, or a flat normal map).
+3. One instanced draw per (camera, mesh, material textures, sampler,
+   pipeline). Textures keep one GPU copy per color space in use (color maps
+   sRGB, data maps linear). Each distinct set of five maps gets a `PerBatch`
+   descriptor set, each `SamplerSettings` value a `Persistent` set
+   (`Engine/Shaders/FSL/Wasp.srt.h`); the caches flush, after waiting for the
+   GPU, when full or when a texture is replaced. Per-instance data (clip
+   transform, world transform, color, material numbers, camera position) goes
+   into a persistently mapped vertex stream, 176 bytes per instance, up to
+   16384 instances per frame. The vertex layout uses all 15 attributes
+   TheForge allows.
+4. Four pipelines: opaque or blended, back-face culled or double-sided.
+   Opaque and alpha-masked objects (`clip()` below the cutoff) draw first;
+   blended ones follow, sorted back to front per camera, without depth writes.
+5. Per-pixel lighting in `Mesh.frag.fsl`: Cook-Torrance GGX specular,
+   Lambert diffuse, normal mapping (tangent frame from the vertex tangent),
+   occlusion and emissive; one fixed sun and a sky/ground ambient term with an
+   analytic environment BRDF, until light objects exist.
 
 Conventions at the boundary: `wasp::Mat4` is column-major, right-handed;
 `Camera::Projection()` returns a regular 0..1 depth projection and the backend
@@ -208,5 +220,5 @@ version line in the log and no PIX capture markers. See `Docs/ThirdParty.md`.
 
 ## Later
 
-Render graph, PBR materials and more texture maps, GUI rendering for `Gui*` types, the visibility buffer
+Render graph, light objects, shadows and image-based lighting, GUI rendering for `Gui*` types, the visibility buffer
 from TheForge samples, and multi-viewport for the editor.

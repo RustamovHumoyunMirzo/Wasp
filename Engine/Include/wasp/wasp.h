@@ -230,9 +230,11 @@ WASP_C_API const char* wasp_engine_renderer_name(const WaspEngine* engine);
 /* Asset paths stored in object fields (MeshObject "mesh") resolve against the
  * content directory: relative, '/'-separated, never leaving the directory.
  * "builtin:cube|plane|sphere" are engine meshes. Formats: meshes .obj .gltf .glb; textures
- * .tga .png .jpg; materials .wmat; audio clips .wav; fonts .ttf .otf .ttc
+ * .tga .png .jpg .ktx2; materials .wmat; audio clips .wav; fonts .ttf .otf .ttc
  * (Docs/Architecture/Resources.md). Parts of a glTF file are named after '#':
- * "a.glb#mesh=0", "#mesh=0&primitive=1", "#material=2", "#image=0". */
+ * "a.glb#mesh=0", "#mesh=0&primitive=1", "#material=2", "#image=0". A content
+ * directory with a cooked.manifest (written by the WaspCook tool) loads the
+ * resources it lists from their cooked blobs, under the same paths. */
 
 /* UTF-8 folder for relative asset paths (default: the working directory). */
 WASP_C_API WaspResult wasp_resources_set_content_directory(WaspEngine* engine, const char* directory);

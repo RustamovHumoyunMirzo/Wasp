@@ -3,3 +3,7 @@ wasp-material 1
 # SPDX-FileCopyrightText: 2026 The Wasp Authors
 baseColor 1 1 1 1
 baseTexture "builtin:checker"
+roughness 0.7
+# Beveled tiles: a KTX2 normal map (zstd supercompression).
+normalTexture "Textures/tiles_normal.ktx2"
+normalScale 1

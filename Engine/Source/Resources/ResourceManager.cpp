@@ -5,9 +5,11 @@
 #include <Wasp3D/Core/Log.h>
 
 #include "AudioLoader.h"
+#include "CookedAsset.h"
 #include "BuiltinMeshes.h"
 #include "FontLoader.h"
 #include "GltfLoader.h"
+#include "Ktx2Loader.h"
 #include "Prefab/PrefabFlatten.h"
 #include "MaterialLoader.h"
 #include "ObjLoader.h"
@@ -16,14 +18,60 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <unordered_map>
 #include <deque>
 #include <limits>
 #include <mutex>
 #include <span>
 #include <thread>
+#include <cmath>
 #include <utility>
 
 namespace wasp {
+
+void MeshAsset::ComputeTangents(usize firstIndex) {
+    if (firstIndex >= indices.size()) return;
+    u32 lo = ~0u, hi = 0;
+    for (usize i = firstIndex; i < indices.size(); ++i) lo = std::min(lo, indices[i]), hi = std::max(hi, indices[i]);
+    std::vector<f32> tan(usize(hi - lo + 1) * 3, 0.f), bit(usize(hi - lo + 1) * 3, 0.f);
+    for (usize t = firstIndex; t + 2 < indices.size(); t += 3) {
+        const MeshVertex& a = vertices[indices[t]];
+        const MeshVertex& b = vertices[indices[t + 1]];
+        const MeshVertex& c = vertices[indices[t + 2]];
+        const f32 e1[3] = {b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]};
+        const f32 e2[3] = {c.position[0] - a.position[0], c.position[1] - a.position[1], c.position[2] - a.position[2]};
+        const f32 du1 = b.uv[0] - a.uv[0], dv1 = b.uv[1] - a.uv[1], du2 = c.uv[0] - a.uv[0], dv2 = c.uv[1] - a.uv[1];
+        const f32 det = du1 * dv2 - du2 * dv1;
+        if (std::fabs(det) < 1e-12f) continue;
+        const f32 r = 1.f / det;
+        for (int k = 0; k < 3; ++k) {
+            const f32 tk = (e1[k] * dv2 - e2[k] * dv1) * r, bk = (e2[k] * du1 - e1[k] * du2) * r;
+            for (int v = 0; v < 3; ++v) {
+                tan[usize(indices[t + usize(v)] - lo) * 3 + usize(k)] += tk;
+                bit[usize(indices[t + usize(v)] - lo) * 3 + usize(k)] += bk;
+            }
+        }
+    }
+    for (u32 i = lo; i <= hi; ++i) {
+        MeshVertex& v = vertices[i];
+        const f32* n = v.normal;
+        f32* t = &tan[usize(i - lo) * 3];
+        // Gram-Schmidt against the normal.
+        f32 d = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
+        f32 o[3] = {t[0] - n[0] * d, t[1] - n[1] * d, t[2] - n[2] * d};
+        f32 len = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+        if (len < 1e-8f) { // no usable UVs: any perpendicular axis
+            const f32 axis[3] = {std::fabs(n[0]) < 0.9f ? 1.f : 0.f, std::fabs(n[0]) < 0.9f ? 0.f : 1.f, 0.f};
+            d = n[0] * axis[0] + n[1] * axis[1] + n[2] * axis[2];
+            for (int k = 0; k < 3; ++k) o[k] = axis[k] - n[k] * d;
+            len = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+        }
+        for (int k = 0; k < 3; ++k) v.tangent[k] = len > 0.f ? o[k] / len : (k == 0 ? 1.f : 0.f);
+        const f32* bt = &bit[usize(i - lo) * 3];
+        const f32 cross[3] = {n[1] * v.tangent[2] - n[2] * v.tangent[1], n[2] * v.tangent[0] - n[0] * v.tangent[2], n[0] * v.tangent[1] - n[1] * v.tangent[0]};
+        v.tangent[3] = cross[0] * bt[0] + cross[1] * bt[1] + cross[2] * bt[2] < 0.f ? -1.f : 1.f;
+    }
+}
 
 void MeshAsset::ComputeBounds() {
     if (vertices.empty()) {
@@ -41,9 +89,16 @@ void MeshAsset::ComputeBounds() {
         }
 }
 
+// cooked.manifest, parsed: "<kind>:<path>" -> blob path relative to the content directory.
+struct CookedContentIndex {
+    std::unordered_map<std::string, std::string> blobs;
+};
+
 namespace {
 
 constexpr std::string_view kBuiltinPrefix = "builtin:";
+
+std::string CookedKey(ResourceKind kind, std::string_view path) { return CookedKindName(kind) + std::string(":") + std::string(path); }
 constexpr const char* kKindNames[] = {"mesh", "texture", "material", "audio clip", "font", "prefab"};
 constexpr const char* kKindTitles[] = {"Mesh", "Texture", "Material", "Audio clip", "Font", "Prefab"};
 // What an empty path means per kind (empty: no default, the request fails).
@@ -92,6 +147,7 @@ struct LoadContext {
     std::string file;     // path without the fragment
     std::string fragment; // after '#', or empty
     std::string root;     // content directory ("" or ending in '/')
+    const CookedContentIndex* cooked = nullptr;
     std::vector<std::string> dependencies;
 
     // Reads another file by its content-relative path, confined to the content
@@ -169,14 +225,17 @@ Result Parse(LoadContext& ctx, std::string_view b, MeshAsset& a, std::string& e)
         return FragmentError(ctx, e, "#mesh=<index> or #mesh=<index>&primitive=<index>");
     return ParseGltf(b, GltfReader(ctx), a, e, keys[0].value, keys[1].value);
 }
+// Encoded images: KTX2 by its identifier, anything else through stb_image.
+Result DecodeImage(std::string_view b, TextureAsset& a, std::string& e) { return IsKtx2(b) ? ParseKtx2(b, a, e) : ParseImage(b, a, e); }
+
 Result Parse(LoadContext& ctx, std::string_view b, TextureAsset& a, std::string& e) {
     if (EndsWithNoCase(ctx.file, ".tga")) return ParseTga(b, a, e);
-    if (!IsGltf(ctx.file)) return ParseImage(b, a, e);
+    if (!IsGltf(ctx.file)) return DecodeImage(b, a, e);
     FragmentKey keys[] = {{"image"}};
     if (ctx.fragment.empty() || !ParseFragment(ctx.fragment, keys)) return FragmentError(ctx, e, "#image=<index>");
     std::string encoded;
     WASP_TRY(ParseGltfImage(b, GltfReader(ctx), keys[0].value, encoded, e));
-    return ParseImage(encoded, a, e);
+    return DecodeImage(encoded, a, e);
 }
 Result Parse(LoadContext& ctx, std::string_view b, MaterialAsset& a, std::string& e) {
     if (!IsGltf(ctx.file)) return ParseMaterial(b, a, e);
@@ -184,17 +243,31 @@ Result Parse(LoadContext& ctx, std::string_view b, MaterialAsset& a, std::string
     if (ctx.fragment.empty() || !ParseFragment(ctx.fragment, keys)) return FragmentError(ctx, e, "#material=<index>");
     GltfMaterialInfo info;
     WASP_TRY(ParseGltfMaterial(b, GltfReader(ctx), keys[0].value, info, e));
-    a.baseColor = info.baseColor;
-    if (info.image >= 0) {
-        a.baseTexture = ctx.file + "#image=" + std::to_string(info.image);
-    } else if (!info.imageUri.empty()) {
-        const usize slash = ctx.file.rfind('/');
-        const std::string folder = slash == std::string::npos ? std::string() : ctx.file.substr(0, slash + 1);
-        if (!ResourceManager::NormalizePath(folder + info.imageUri, a.baseTexture) || a.baseTexture.starts_with(kBuiltinPrefix)) {
-            e = "glTF image '" + info.imageUri + "' is outside the content directory";
-            return {ErrorCode::InvalidArgument, e.c_str()};
+    const usize slash = ctx.file.rfind('/');
+    const std::string folder = slash == std::string::npos ? std::string() : ctx.file.substr(0, slash + 1);
+    // Embedded images become "<file>#image=I"; external ones are paths of their own.
+    auto path = [&](const GltfTextureRef& ref, std::string& out) {
+        if (ref.image >= 0) out = ctx.file + "#image=" + std::to_string(ref.image);
+        else if (!ref.uri.empty() && (!ResourceManager::NormalizePath(folder + ref.uri, out) || out.starts_with(kBuiltinPrefix))) {
+            e = "glTF image '" + ref.uri + "' is outside the content directory";
+            return false;
         }
-    }
+        return true;
+    };
+    if (!path(info.baseTexture, a.baseTexture) || !path(info.metallicRoughnessTexture, a.metallicRoughnessTexture) ||
+        !path(info.normalTexture, a.normalTexture) || !path(info.occlusionTexture, a.occlusionTexture) ||
+        !path(info.emissiveTexture, a.emissiveTexture))
+        return {ErrorCode::InvalidArgument, e.c_str()};
+    a.baseColor = info.baseColor;
+    a.metallic = info.metallic;
+    a.roughness = info.roughness;
+    a.normalScale = info.normalScale;
+    a.occlusionStrength = info.occlusionStrength;
+    a.emissive = info.emissive;
+    a.alphaMode = info.alphaMode;
+    a.alphaCutoff = info.alphaCutoff;
+    a.doubleSided = info.doubleSided;
+    a.sampler = info.sampler;
     return Result::Ok();
 }
 Result Parse(LoadContext&, std::string_view b, AudioClipAsset& a, std::string& e) { return ParseWav(b, a, e); }
@@ -213,7 +286,7 @@ Result Parse(LoadContext& ctx, std::string_view b, PrefabAsset& a, std::string& 
 }
 
 constexpr std::string_view kMeshExtensions[] = {".obj", ".gltf", ".glb"};
-constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg", ".gltf", ".glb"};
+constexpr std::string_view kTextureExtensions[] = {".tga", ".png", ".jpg", ".jpeg", ".ktx2", ".gltf", ".glb"};
 constexpr std::string_view kMaterialExtensions[] = {".wmat", ".gltf", ".glb"};
 constexpr std::string_view kAudioExtensions[] = {".wav"};
 constexpr std::string_view kFontExtensions[] = {".ttf", ".otf", ".ttc"};
@@ -232,6 +305,19 @@ LoadOutput LoadTyped(LoadContext& ctx) {
         LoadOutput out;
         out.data = std::move(asset);
         return out;
+    }
+    if (ctx.cooked) {
+        if (auto it = ctx.cooked->blobs.find(CookedKey(kind, path)); it != ctx.cooked->blobs.end()) {
+            std::string bytes;
+            const std::string fullPath = ctx.root + it->second;
+            if (Result r = ReadFile(fullPath.c_str(), bytes); !r.IsOk())
+                return Fail(r.Code(), "'" + path + "': cooked blob '" + fullPath + "': " + r.Message());
+            LoadOutput out;
+            std::string error;
+            if (Result r = ReadCookedAsset(kind, bytes, out.data, out.dependencies, error); !r.IsOk())
+                return Fail(r.Code(), "'" + path + "': '" + it->second + "': " + error);
+            return out;
+        }
     }
     const auto& extensions = kExtensions[usize(kind)];
     if (std::none_of(extensions.begin(), extensions.end(), [&](std::string_view e) { return EndsWithNoCase(ctx.file, e); })) {
@@ -254,10 +340,11 @@ LoadOutput LoadTyped(LoadContext& ctx) {
 }
 
 // Pure: reads and decodes. Safe on the loader thread (touches no shared state).
-LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::string& root) {
+LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::string& root, const CookedContentIndex* cooked) {
     LoadContext ctx;
     ctx.path = path;
     ctx.root = root;
+    ctx.cooked = cooked;
     const usize hash = path.starts_with(kBuiltinPrefix) ? std::string::npos : path.find('#');
     ctx.file = path.substr(0, hash);
     if (hash != std::string::npos) ctx.fragment = path.substr(hash + 1);
@@ -299,6 +386,7 @@ struct ResourceManager::Loader {
         u32 generation;
         u64 ticket;
         std::string path, root;
+        std::shared_ptr<const CookedContentIndex> cooked;
     };
     struct Done {
         Job job;
@@ -340,7 +428,7 @@ struct ResourceManager::Loader {
             jobs.pop_front();
             ++busy;
             lock.unlock();
-            LoadOutput output = LoadAsset(job.kind, job.path, job.root);
+            LoadOutput output = LoadAsset(job.kind, job.path, job.root, job.cooked.get());
             lock.lock();
             done.push_back({std::move(job), std::move(output)});
             --busy;
@@ -381,6 +469,37 @@ void ResourceManager::SetContentDirectory(std::string_view utf8Directory) {
     m_contentDirectory.assign(utf8Directory);
     std::replace(m_contentDirectory.begin(), m_contentDirectory.end(), '\\', '/');
     if (!m_contentDirectory.empty() && m_contentDirectory.back() != '/') m_contentDirectory.push_back('/');
+
+    m_cooked.reset();
+    std::string manifest;
+    const std::string manifestPath = m_contentDirectory + kCookedManifestName;
+    if (!ReadFile(manifestPath.c_str(), manifest).IsOk()) return; // no cooked content
+    auto index = std::make_shared<CookedContentIndex>();
+    std::string error;
+    if (!ParseCookedManifest(manifest, index->blobs, error)) {
+        WASP_LOG_ERROR("'%s' ignored (resources load from their source files): %s", manifestPath.c_str(), error.c_str());
+        return;
+    }
+    WASP_LOG_INFO("Cooked content: %u resources in '%s'", u32(index->blobs.size()), manifestPath.c_str());
+    m_cooked = std::move(index);
+}
+
+Result ResourceManager::CookResource(ResourceKind kind, std::string_view rawPath, std::string& outBlob,
+                                     std::vector<std::string>* outDependencies) {
+    outBlob.clear();
+    std::string path;
+    if (rawPath.starts_with(kBuiltinPrefix) || !NormalizePath(rawPath, path)) {
+        m_error = "cannot cook '" + std::string(rawPath) + "': not a content file path";
+        return {ErrorCode::InvalidArgument, m_error.c_str()};
+    }
+    LoadOutput output = LoadAsset(kind, path, m_contentDirectory, nullptr);
+    if (!output.data) {
+        m_error = std::move(output.error);
+        return {output.code, m_error.c_str()};
+    }
+    WriteCookedAsset(kind, output.data.get(), output.dependencies, outBlob);
+    if (outDependencies) *outDependencies = std::move(output.dependencies);
+    return Result::Ok();
 }
 
 bool ResourceManager::NormalizePath(std::string_view path, std::string& out) {
@@ -445,9 +564,9 @@ ResourceManager::RawHandle ResourceManager::RequestRaw(ResourceKind kind, std::s
         pool.byPath.emplace(path, index);
         if (m_async && !wait) {
             if (!m_loader) m_loader = std::make_unique<Loader>();
-            m_loader->Push({kind, index, slot.generation, slot.ticket, path, m_contentDirectory});
+            m_loader->Push({kind, index, slot.generation, slot.ticket, path, m_contentDirectory, m_cooked});
         } else {
-            LoadOutput output = LoadAsset(kind, path, m_contentDirectory);
+            LoadOutput output = LoadAsset(kind, path, m_contentDirectory, m_cooked.get());
             Slot& s = pool.slots[index];
             s.dependencies = std::move(output.dependencies);
             if (output.data) {
@@ -544,7 +663,7 @@ u32 ResourceManager::CountRaw(ResourceKind kind) const {
 void ResourceManager::ReloadOne(ResourceKind kind, u32 index, Result& result) {
     Pool& pool = PoolOf(kind);
     const std::string path = pool.slots[index].path;
-    LoadOutput output = LoadAsset(kind, path, m_contentDirectory);
+    LoadOutput output = LoadAsset(kind, path, m_contentDirectory, m_cooked.get());
     Slot& slot = pool.slots[index];
     slot.ticket = 0; // a background load still running is now stale
     if (output.data) {

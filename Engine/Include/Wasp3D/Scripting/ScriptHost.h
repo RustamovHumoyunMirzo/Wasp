@@ -27,6 +27,8 @@ public:
     // Loads every WaspScript* plugin in 'directory'. A failing plugin is logged and skipped.
     Result LoadPlugins(std::string_view directory);
     Result LoadFile(std::string_view path);
+    // True if a registered language claims the file's extension.
+    bool HandlesFile(std::string_view path) const;
 
     void Update(float deltaSeconds);
     void Shutdown();

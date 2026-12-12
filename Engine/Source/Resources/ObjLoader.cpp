@@ -172,6 +172,7 @@ Result ParseObj(std::string_view text, MeshAsset& out, std::string& error) {
         out = {};
         return {ErrorCode::InvalidArgument, error.c_str()};
     }
+    out.ComputeTangents();
     out.ComputeBounds();
     return Result::Ok();
 }

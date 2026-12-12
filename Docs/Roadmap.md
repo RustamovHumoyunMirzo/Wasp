@@ -27,7 +27,7 @@
 - [ ] Build and run on a Mac (macOS and iOS); Cocoa / UIKit host samples
 - [ ] Linux (Vulkan): OS source list, Xlib / Wayland surfaces
 
-## M2: Assets and serialization (current)
+## M2: Assets and serialization ✅
 - [x] Reflection-driven scene text format (`.wscene`, ADR 0011): hierarchy, behaviors, object references, C ABI, atomic files
 - [x] Binary scene format (`.wsceneb`, ADR 0012), read by the same `LoadSceneFile`
 - [x] Native game modules (ADR 0013): C++ types and behaviors from a game library (or linked, static builds), ABI-tag checked
@@ -38,9 +38,11 @@
 - [x] glTF 2.0 meshes (`.gltf`/`.glb`), own JSON parser and importer (ADR 0018)
 - [x] Prefabs (ADR 0019): `.wprefab` and glTF sources, linked instances, diff-based overrides, nesting, variants, apply/revert/unpack, live propagation on reload, C ABI
 - [x] glTF materials and textures (base color factor and texture; embedded and external images), one object per primitive (ADR 0020)
-- [ ] Asset pipeline: import and cook (binary meshes, text to binary scenes)
+- [x] PBR materials (ADR 0022): metallic-roughness, normal/occlusion/emissive maps, alpha modes, samplers, tangents; full glTF material import
+- [x] KTX2 textures with zstd (ADR 0021)
+- [x] Asset pipeline (ADR 0023): `WaspCook` / `CookContent`, cooked blobs for every resource kind, text to binary scenes, cooked content loaded transparently
 
-## M3: First real scripting language
+## M3: First real scripting language (next)
 - [ ] Choose (Lua / C# / other: ADR; must run without JIT on iOS), implement the generic binder per `AddingAScriptingLanguage.md`
 - [ ] Hot reload of scripts; editor-visible script properties
 

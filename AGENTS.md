@@ -45,6 +45,7 @@ with `WASP_BUILD_SHARED=OFF`, and the host registers languages itself.
 | `Scripting/<Lang>/` | One scripting-language plugin per folder (`WaspScript<Lang>`). `Example/` is the reference. |
 | `Samples/` | Hosts in pure C, which proves the C ABI is sufficient. `HelloWasp` (console, Null renderer), `HelloWaspWindow` (Win32 window, TheForge). |
 | `Engine/Shaders/FSL/` | Engine shaders in TheForge's FSL, compiled at build time (`shaders.list`). |
+| `Tools/` | Desktop command line tools (`WaspCook`: cooks a content folder for shipping), C++ API. Not built for Android/iOS (`WASP_BUILD_TOOLS`). |
 | `Tests/` | Unit tests (`WaspTests`, self-contained framework in `WaspTest.h`); `Tests/GameModule/` is the reference native game module. |
 | `Docs/` | Architecture, guides, decision records (ADRs), roadmap. Index: `Docs/README.md`. |
 | `cmake/` | Build modules (`WaspOptions`, `WaspCompiler`, `WaspModule`, `WaspTheForge`). |
@@ -58,6 +59,10 @@ cmake --build --preset ninja-debug
 ctest --preset ninja-debug
 Build/ninja-debug/bin/HelloWasp        # smoke test through the C ABI
 ```
+
+Run `WaspTests` from `Build/<preset>/bin` (it loads plugins from the working
+directory). Cook content for shipping with
+`Build/ninja-debug/bin/WaspCook <content dir> <output dir>`.
 
 Rendering changes also need the MSVC build (TheForge does not build with MinGW):
 
@@ -114,7 +119,7 @@ are installed. Static check: configure with `-DWASP_BUILD_SHARED=OFF`.
 - New behavior (C++) → [`Docs/Guides/AddingABehavior.md`](Docs/Guides/AddingABehavior.md)
 - New scripting language → [`Docs/Guides/AddingAScriptingLanguage.md`](Docs/Guides/AddingAScriptingLanguage.md)
 - Game's own C++ types/behaviors → [`Docs/Guides/AddingAGameModule.md`](Docs/Guides/AddingAGameModule.md)
-- Assets / resource paths → [`Docs/Architecture/Resources.md`](Docs/Architecture/Resources.md)
+- Assets / resource paths / materials / cooking → [`Docs/Architecture/Resources.md`](Docs/Architecture/Resources.md)
 - New C ABI function → [`Docs/Architecture/CApi.md`](Docs/Architecture/CApi.md) checklist
 - Rendering / TheForge work → [`Docs/Architecture/Rendering.md`](Docs/Architecture/Rendering.md)
 - Scene files / serialization → [`Docs/Architecture/Serialization.md`](Docs/Architecture/Serialization.md)

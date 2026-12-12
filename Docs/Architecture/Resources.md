@@ -45,35 +45,78 @@ directory are refused (`INVALID_ARGUMENT`).
   `#material=K` (material kind) and `#image=I` (texture kind, embedded images).
   glTF prefabs use them, and any `mesh`/`material` field can too.
 
+## Cooked content
+
+`CookContent` / `WaspCook` ([ADR 0023](../Decisions/0023-asset-cooking.md))
+turn a content folder into a shipping folder: one decoded blob per resource in
+`Cooked/`, a `cooked.manifest`, text scenes rewritten as binary scenes at the
+same paths, other files copied, cooked sources left out.
+
+```sh
+Build/ninja-debug/bin/WaspCook Content Build/ShipContent [--plugins <dir>] [--module <library>]
+```
+
+`SetContentDirectory` reads the manifest when there is one
+(`HasCookedContent()`): listed resources load from their blobs, anything else
+from its file, with the same paths, handles and `Reload`. glTF parts must use
+the canonical fragment spelling (`#mesh=M&primitive=P`) to be found.
+`ResourceManager::CookResource(kind, path, blob)` cooks one resource.
+
 ## Formats
 
 - **OBJ**: `v`, `vt`, `vn`, `f` (polygons fan-triangulated, negative indices
   allowed). Faces without normals get flat normals; v is flipped to top-down
   UVs. Other statements are ignored. Data: `MeshAsset` (`MeshVertex {position,
-  normal, uv}`, `u32` indices, counter-clockwise front faces, bounds).
+  normal, uv, tangent}`, `u32` indices, counter-clockwise front faces, bounds).
+  Tangents (xyz + handedness in w) are computed from UVs for every mesh source.
 - **glTF 2.0** (own importer, [ADR 0018](../Decisions/0018-own-gltf-importer.md)):
   `.gltf` with base64 `data:` URIs or external buffers (resolved next to the
   file, inside the content directory), and `.glb`. Without a fragment, every triangle primitive in
-  the default scene is baked into one mesh with its node transforms. NORMAL and
-  TEXCOORD_0 are optional; flat normals otherwise. Materials: base color factor
-  and base color texture (TEXCOORD_0). Other PBR maps, alpha modes, samplers,
-  skins, morph targets, animation, sparse accessors and required extensions
-  (Draco, meshopt, KTX2) are not supported yet.
+  the default scene is baked into one mesh with its node transforms. NORMAL,
+  TANGENT and TEXCOORD_0 are optional (flat normals and computed tangents
+  otherwise). Materials: the full metallic-roughness model (see Material
+  below), `KHR_materials_emissive_strength`, and the sampler of the first
+  texture that has one; textures on a second UV set are ignored, and
+  `KHR_texture_basisu` textures use their plain `source`. Not supported:
+  texture transforms, skins, morph targets, animation, sparse accessors and
+  required extensions (Draco, meshopt).
 - **Prefab** (`.wprefab`, `.gltf`, `.glb`): flattened `PrefabAsset`, see
   [Prefabs](Prefabs.md).
 - **TGA** (own decoder): true-color 24/32-bit and 8-bit grayscale, uncompressed
   or RLE, any origin. **PNG / JPEG**: through TheForge's bundled `stb_image`
   ([ADR 0016](../Decisions/0016-stb-image-for-png-jpeg.md)). Images are at most
-  16384 pixels per side, checked from the header before decoding. Data: `TextureAsset` (RGBA8, sRGB by default, a full box-filtered mip chain).
+  16384 pixels per side, checked from the header before decoding. **KTX2**
+  (own reader, [ADR 0021](../Decisions/0021-ktx2-with-zstd.md)): 2D, 8-bit
+  R/RG/RGB/RGBA/BGRA, UNORM or sRGB, no supercompression or zstd; mip levels
+  in the file are used and missing ones generated. Basis Universal and
+  BC/ETC2/ASTC block formats are refused with a message. Data: `TextureAsset`
+  (RGBA8, sRGB unless a KTX2 file says UNORM, a full box-filtered mip chain).
+  `builtin:white`, `builtin:checker`, `builtin:normal` (flat normal map).
 - **Material** (`.wmat`):
 
   ```
   wasp-material 1
   baseColor 1 0.8 0.6 1          # multiplies the object's color and the texture
   baseTexture "Textures/a.tga"   # or "builtin:checker"; absent: white
+  metallic 0                     # 0..1 (default 0); x texture blue channel
+  roughness 0.5                  # 0..1 (default 0.5); x texture green channel
+  metallicRoughnessTexture "Textures/mr.png"
+  normalTexture "Textures/n.ktx2"   # tangent space, read as linear
+  normalScale 1
+  occlusionTexture "Textures/ao.png" # red channel
+  occlusionStrength 1
+  emissive 0 0 0                 # linear RGB, may exceed 1; x emissiveTexture
+  emissiveTexture "Textures/e.png"
+  alphaMode opaque               # opaque | mask | blend
+  alphaCutoff 0.5                # mask only
+  doubleSided false
+  filter linear                  # linear | nearest (min and mag); mipFilter too
+  wrap repeat                    # repeat | clamp | mirror; or wrapU / wrapV
   ```
 
-  `#` starts a comment, and unknown keys are skipped with a warning.
+  Color textures (base, emissive) are sampled as sRGB, the others as linear
+  ([ADR 0022](../Decisions/0022-pbr-materials.md)). `#` starts a comment, and
+  unknown keys are skipped with a warning.
 - **WAV** (own decoder, [ADR 0017](../Decisions/0017-audio-clips-and-fonts.md)):
   integer PCM 8/16/24/32-bit, float 32/64-bit, WAVE_FORMAT_EXTENSIBLE; any
   channel count up to 32. Data: `AudioClipAsset` (interleaved `f32` in
@@ -92,8 +135,9 @@ C ABI: `wasp_resources_set_content_directory`, `wasp_resources_mesh_info`,
 ## Renderer contract
 
 Backends call `ResolveMeshObject` (`Source/Render/RenderResources.h`). It gives
-the mesh, a ready texture and the final color, or false while the mesh is not
-ready. A backend keys GPU copies by handle index and re-uploads when the
+the mesh, the five material maps (each ready, or the default white / flat
+normal texture), the material's numbers and the final color, or false while
+the mesh is not ready. A backend keys GPU copies by handle index and re-uploads when the
 generation or revision changes. Old meshes are released after the frames in
 flight that use them; replacing a texture waits for the GPU. On device loss
 everything re-uploads on demand. The Null backend resolves the same paths, so
@@ -103,4 +147,5 @@ headless runs report bad ones.
 
 Compressed audio and streaming (with the audio system); kerning, shaping and
 SDF text (with the GUI system); materials as reflected, inspectable objects;
-PBR materials (metal/roughness, normal maps); asset import and cooking.
+texture transforms and second UV sets; GPU block-compressed textures and
+Basis Universal; incremental cooking and packed archives.

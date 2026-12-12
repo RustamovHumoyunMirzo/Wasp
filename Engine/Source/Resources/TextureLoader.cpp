@@ -25,6 +25,10 @@ bool MakeBuiltinTexture(std::string_view name, TextureAsset& out) {
     out = {};
     if (name == "builtin:white") MakeSolid(out, 255, 255, 255);
     else if (name == "builtin:black") MakeSolid(out, 0, 0, 0);
+    else if (name == "builtin:normal") { // flat tangent-space normal, linear data
+        MakeSolid(out, 128, 128, 255);
+        out.srgb = false;
+    }
     else if (name == "builtin:checker") {
         out.width = out.height = 64;
         std::vector<u8> pixels(64 * 64 * 4);

@@ -502,9 +502,12 @@ private:
 
     // Scene mode: which primitives of every mesh are triangles, and their materials.
     bool Meshes() {
+        const JsonValue* materials = Array(m_root, "materials");
+        const JsonValue* images = Array(m_root, "images");
+        m_sceneInfo->materialCount = materials ? materials->items.size() : 0;
+        m_sceneInfo->imageCount = images ? images->items.size() : 0;
         const JsonValue* meshes = Array(m_root, "meshes");
         if (!meshes) return true;
-        const JsonValue* materials = Array(m_root, "materials");
         m_sceneInfo->meshes.resize(meshes->items.size());
         for (usize m = 0; m < meshes->items.size(); ++m) {
             const JsonValue* mesh = Element("meshes", m);
@@ -534,39 +537,113 @@ private:
     bool Material(usize index, GltfMaterialInfo& out) {
         const JsonValue* material = Element("materials", index);
         if (!material) return false;
-        const std::string name = "materials[" + std::to_string(index) + "]";
-        const JsonValue* pbr = material->Find("pbrMetallicRoughness");
-        if (!pbr) return true; // defaults: white, untextured
-        if (!pbr->IsObject()) return Fail(name + ".pbrMetallicRoughness is not an object");
-        if (const JsonValue* factor = pbr->Find("baseColorFactor")) {
-            if (!factor->IsArray() || factor->items.size() != 4) return Fail(name + ": baseColorFactor must have 4 numbers");
-            f32 c[4];
-            for (usize i = 0; i < 4; ++i) {
-                if (!factor->items[i].IsNumber() || !std::isfinite(factor->items[i].number)) return Fail(name + ": baseColorFactor must be numbers");
-                c[i] = f32(std::fmin(std::fmax(factor->items[i].number, 0.0), 1.0));
-            }
+        m_name = "materials[" + std::to_string(index) + "]";
+        m_haveSampler = false;
+        if (const JsonValue* pbr = material->Find("pbrMetallicRoughness")) {
+            if (!pbr->IsObject()) return Fail(m_name + ".pbrMetallicRoughness is not an object");
+            f32 c[4] = {1, 1, 1, 1};
+            if (!Factor(*pbr, "baseColorFactor", c, 4, 0.f, 1.f)) return false;
             out.baseColor = {c[0], c[1], c[2], c[3]};
+            if (!Factor(*pbr, "metallicFactor", &out.metallic, 1, 0.f, 1.f) || !Factor(*pbr, "roughnessFactor", &out.roughness, 1, 0.f, 1.f))
+                return false;
+            if (!Texture(*pbr, "baseColorTexture", out.baseTexture, out) ||
+                !Texture(*pbr, "metallicRoughnessTexture", out.metallicRoughnessTexture, out))
+                return false;
         }
-        const JsonValue* info = pbr->Find("baseColorTexture");
-        if (!info) return true;
-        if (!info->IsObject()) return Fail(name + ".baseColorTexture is not an object");
-        usize textureIndex = 0, texCoord = 0, source = 0;
-        if (!Index(*info, "index", textureIndex, true) || !Index(*info, "texCoord", texCoord, false)) return false;
-        if (texCoord != 0) return true; // only TEXCOORD_0 is imported: leave it untextured
-        const JsonValue* texture = Element("textures", textureIndex);
-        if (!texture) return false;
-        if (!texture->Find("source")) return true; // an extension's image format only (e.g. KTX2): untextured
-        if (!Index(*texture, "source", source, true)) return false;
-        const JsonValue* image = Element("images", source);
-        if (!image) return false;
-        if (const JsonValue* uri = image->Find("uri"); uri && uri->IsString() && !uri->string.starts_with("data:")) {
-            if (!PercentDecode(uri->string, out.imageUri)) return Fail("images[" + std::to_string(source) + "]: invalid URI");
-        } else {
-            out.image = i32(source);
+        if (!Texture(*material, "normalTexture", out.normalTexture, out) || !Texture(*material, "occlusionTexture", out.occlusionTexture, out) ||
+            !Texture(*material, "emissiveTexture", out.emissiveTexture, out))
+            return false;
+        if (const JsonValue* t = material->Find("normalTexture"); t && t->IsObject() && !Factor(*t, "scale", &out.normalScale, 1, -1e6f, 1e6f))
+            return false;
+        if (const JsonValue* t = material->Find("occlusionTexture"); t && t->IsObject() && !Factor(*t, "strength", &out.occlusionStrength, 1, 0.f, 1.f))
+            return false;
+        f32 e[3] = {0, 0, 0}, strength = 1.f;
+        if (!Factor(*material, "emissiveFactor", e, 3, 0.f, 1.f)) return false;
+        if (const JsonValue* ext = material->Find("extensions"); ext && ext->IsObject())
+            if (const JsonValue* s = ext->Find("KHR_materials_emissive_strength"); s && s->IsObject() && !Factor(*s, "emissiveStrength", &strength, 1, 0.f, 1e6f))
+                return false;
+        out.emissive = {e[0] * strength, e[1] * strength, e[2] * strength, 1.f};
+        if (const JsonValue* mode = material->Find("alphaMode")) {
+            if (!mode->IsString()) return Fail(m_name + ".alphaMode is not a string");
+            if (mode->string == "OPAQUE") out.alphaMode = AlphaMode::Opaque;
+            else if (mode->string == "MASK") out.alphaMode = AlphaMode::Mask;
+            else if (mode->string == "BLEND") out.alphaMode = AlphaMode::Blend;
+            else return Fail(m_name + ": unknown alphaMode '" + mode->string + "'");
+        }
+        if (!Factor(*material, "alphaCutoff", &out.alphaCutoff, 1, 0.f, 1e6f)) return false;
+        if (const JsonValue* two = material->Find("doubleSided")) {
+            if (two->type != JsonValue::Type::Bool) return Fail(m_name + ".doubleSided is not a boolean");
+            out.doubleSided = two->boolean;
         }
         return true;
     }
 
+  private:
+    // Reads n numbers (one: a plain number; more: an array), each clamped to lo..hi.
+    bool Factor(const JsonValue& obj, const char* key, f32* out, usize n, f32 lo, f32 hi) {
+        const JsonValue* v = obj.Find(key);
+        if (!v) return true;
+        auto read = [&](const JsonValue& x, f32& o) {
+            if (!x.IsNumber() || !std::isfinite(x.number)) return false;
+            o = f32(std::fmin(std::fmax(x.number, f64(lo)), f64(hi)));
+            return true;
+        };
+        if (n == 1) return read(*v, out[0]) || Fail(m_name + "." + key + " must be a number");
+        if (!v->IsArray() || v->items.size() != n) return Fail(m_name + "." + key + " must have " + std::to_string(n) + " numbers");
+        for (usize i = 0; i < n; ++i)
+            if (!read(v->items[i], out[i])) return Fail(m_name + "." + key + " must be numbers");
+        return true;
+    }
+
+    // A textureInfo: the texture's image (or the KHR_texture_basisu image) and its sampler.
+    bool Texture(const JsonValue& obj, const char* key, GltfTextureRef& ref, GltfMaterialInfo& out) {
+        const JsonValue* info = obj.Find(key);
+        if (!info) return true;
+        if (!info->IsObject()) return Fail(m_name + "." + key + " is not an object");
+        usize textureIndex = 0, texCoord = 0, source = 0;
+        if (!Index(*info, "index", textureIndex, true) || !Index(*info, "texCoord", texCoord, false)) return false;
+        if (texCoord != 0) return true; // only TEXCOORD_0 is imported
+        const JsonValue* texture = Element("textures", textureIndex);
+        if (!texture) return false;
+        const JsonValue* holder = texture;
+        if (!texture->Find("source"))
+            if (const JsonValue* ext = texture->Find("extensions"); ext && ext->IsObject())
+                if (const JsonValue* basis = ext->Find("KHR_texture_basisu"); basis && basis->IsObject()) holder = basis;
+        if (!holder->Find("source")) return true; // an image format we cannot read
+        if (!Index(*holder, "source", source, true)) return false;
+        const JsonValue* image = Element("images", source);
+        if (!image) return false;
+        if (const JsonValue* uri = image->Find("uri"); uri && uri->IsString() && !uri->string.starts_with("data:")) {
+            if (!PercentDecode(uri->string, ref.uri)) return Fail("images[" + std::to_string(source) + "]: invalid URI");
+        } else {
+            ref.image = i32(source);
+        }
+        if (!m_haveSampler && texture->Find("sampler")) {
+            usize samplerIndex = 0;
+            if (!Index(*texture, "sampler", samplerIndex, true)) return false;
+            const JsonValue* sampler = Element("samplers", samplerIndex);
+            if (!sampler) return false;
+            usize mag = 9729, min = 9987, wrapS = 10497, wrapT = 10497;
+            if (!Index(*sampler, "magFilter", mag, false) || !Index(*sampler, "minFilter", min, false) ||
+                !Index(*sampler, "wrapS", wrapS, false) || !Index(*sampler, "wrapT", wrapT, false))
+                return false;
+            if (!sampler->Find("magFilter")) mag = 9729;
+            if (!sampler->Find("minFilter")) min = 9987;
+            if (!sampler->Find("wrapS")) wrapS = 10497;
+            if (!sampler->Find("wrapT")) wrapT = 10497;
+            auto wrap = [](usize w) { return w == 33071 ? TextureWrap::Clamp : w == 33648 ? TextureWrap::Mirror : TextureWrap::Repeat; };
+            out.sampler.magFilter = mag == 9728 ? TextureFilter::Nearest : TextureFilter::Linear;
+            // 9728 NEAREST, 9729 LINEAR, 9984..9987 {NEAREST,LINEAR}_MIPMAP_{NEAREST,LINEAR}
+            out.sampler.minFilter = (min == 9728 || min == 9984 || min == 9986) ? TextureFilter::Nearest : TextureFilter::Linear;
+            out.sampler.mipFilter = (min == 9984 || min == 9985) ? TextureFilter::Nearest : TextureFilter::Linear;
+            out.sampler.wrapU = wrap(wrapS);
+            out.sampler.wrapV = wrap(wrapT);
+            m_haveSampler = true;
+        }
+        return true;
+    }
+
+  public:
     bool Image(usize index, std::string& out) {
         const JsonValue* image = Element("images", index);
         if (!image) return false;
@@ -605,7 +682,7 @@ private:
         if (!attributes->Find("POSITION")) return Fail("primitive has no POSITION");
         usize positionAccessor = 0, count = 0;
         if (!Index(*attributes, "POSITION", positionAccessor, true)) return false;
-        std::vector<f32> positions, normals, uvs;
+        std::vector<f32> positions, normals, uvs, tangents;
         if (!ReadFloats(positionAccessor, 3, positions, count)) return false;
         const usize vertexCount = count;
         const bool hasNormals = attributes->Find("NORMAL") != nullptr;
@@ -618,6 +695,11 @@ private:
             usize a = 0;
             if (!Index(*attributes, "TEXCOORD_0", a, true) || !ReadFloats(a, 2, uvs, count)) return false;
             if (count != vertexCount) return Fail("TEXCOORD_0 count differs from POSITION");
+        }
+        if (attributes->Find("TANGENT") && hasNormals) {
+            usize a = 0;
+            if (!Index(*attributes, "TANGENT", a, true) || !ReadFloats(a, 4, tangents, count)) return false;
+            if (count != vertexCount) return Fail("TANGENT count differs from POSITION");
         }
         std::vector<u32> indices;
         if (prim.Find("indices")) {
@@ -671,6 +753,9 @@ private:
             for (usize i = 0; i + 2 < tris.size(); i += 3) std::swap(tris[i + 1], tris[i + 2]);
 
         const usize base = m_out.vertices.size();
+        const usize firstIndex = m_out.indices.size();
+        // Tangents from the file (when the transform does not mirror), else computed.
+        const bool fileTangents = !tangents.empty() && !mirrored;
         if (hasNormals) {
             if (base + vertexCount > kMaxVertices || m_out.indices.size() + tris.size() > kMaxIndices) return Fail("mesh too large");
             for (usize v = 0; v < vertexCount; ++v) {
@@ -678,6 +763,12 @@ private:
                 transformPoint(&positions[v * 3], out.position);
                 transformNormal(&normals[v * 3], out.normal);
                 if (!uvs.empty()) out.uv[0] = uvs[v * 2], out.uv[1] = uvs[v * 2 + 1];
+                if (fileTangents) {
+                    const f32* t = &tangents[v * 4];
+                    for (int r = 0; r < 3; ++r) out.tangent[r] = m[r] * t[0] + m[4 + r] * t[1] + m[8 + r] * t[2];
+                    normalize(out.tangent);
+                    out.tangent[3] = t[3] < 0.f ? -1.f : 1.f;
+                }
                 m_out.vertices.push_back(out);
             }
             for (u32 i : tris) m_out.indices.push_back(u32(base + i));
@@ -705,6 +796,7 @@ private:
                 }
             }
         }
+        if (!fileTangents || !hasNormals) m_out.ComputeTangents(firstIndex);
         return true;
     }
 
@@ -713,6 +805,8 @@ private:
     i32 m_onlyMesh = -1;
     i32 m_onlyPrimitive = -1;
     GltfSceneInfo* m_sceneInfo = nullptr;
+    std::string m_name;         // the material being read, for messages
+    bool m_haveSampler = false; // the material's sampler is set
     JsonValue m_root;
     std::vector<Buffer> m_buffers;
     std::vector<View> m_views;

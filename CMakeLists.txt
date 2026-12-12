@@ -31,9 +31,13 @@ if(WASP_BUILD_SAMPLES)
     add_subdirectory(Samples)
 endif()
 
+if(WASP_BUILD_TOOLS)
+    add_subdirectory(Tools)
+endif()
+
 if(WASP_BUILD_TESTS)
     enable_testing()
     add_subdirectory(Tests)
 endif()
 
-message(STATUS "Wasp ${PROJECT_VERSION}: TheForge=${WASP_WITH_THEFORGE} Tests=${WASP_BUILD_TESTS} Samples=${WASP_BUILD_SAMPLES}")
+message(STATUS "Wasp ${PROJECT_VERSION}: TheForge=${WASP_WITH_THEFORGE} Tests=${WASP_BUILD_TESTS} Samples=${WASP_BUILD_SAMPLES} Tools=${WASP_BUILD_TOOLS}")

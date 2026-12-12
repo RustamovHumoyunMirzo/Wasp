@@ -41,10 +41,42 @@ struct TextureAsset {
     std::vector<std::vector<u8>> mips;
 };
 
-// Text file (.wmat), see Docs/Architecture/Resources.md.
+// How a material's alpha is used (glTF's alphaMode).
+enum class AlphaMode : u8 {
+    Opaque, // alpha ignored
+    Mask,   // pixels with alpha < alphaCutoff are discarded
+    Blend,  // blended over what is behind, drawn back to front after opaque objects
+};
+enum class TextureFilter : u8 { Linear, Nearest };
+enum class TextureWrap : u8 { Repeat, Clamp, Mirror };
+// How a material's textures are sampled (one sampler for all of its maps).
+struct SamplerSettings {
+    TextureFilter magFilter = TextureFilter::Linear;
+    TextureFilter minFilter = TextureFilter::Linear;
+    TextureFilter mipFilter = TextureFilter::Linear;
+    TextureWrap wrapU = TextureWrap::Repeat;
+    TextureWrap wrapV = TextureWrap::Repeat;
+    friend bool operator==(const SamplerSettings&, const SamplerSettings&) = default;
+};
+
+// Metallic-roughness PBR material (glTF's model). Text file (.wmat) or a glTF
+// material; see Docs/Architecture/Resources.md. Texture paths: empty = none.
 struct MaterialAsset {
-    Color baseColor{1.f, 1.f, 1.f, 1.f}; // multiplies the object color and the texture
-    std::string baseTexture;             // texture path; empty: white
+    Color baseColor{1.f, 1.f, 1.f, 1.f}; // multiplies the object color and the base texture
+    std::string baseTexture;             // sRGB color + alpha
+    f32 metallic = 0.f;                  // multiplies the texture's blue channel
+    f32 roughness = 0.5f;                // multiplies the texture's green channel
+    std::string metallicRoughnessTexture; // linear
+    std::string normalTexture;           // tangent space, linear
+    f32 normalScale = 1.f;               // scales the map's X and Y
+    std::string occlusionTexture;        // linear, red channel
+    f32 occlusionStrength = 1.f;
+    Color emissive{0.f, 0.f, 0.f, 1.f};  // RGB light the surface gives off (may exceed 1)
+    std::string emissiveTexture;         // sRGB, multiplies 'emissive'
+    AlphaMode alphaMode = AlphaMode::Opaque;
+    f32 alphaCutoff = 0.5f;              // AlphaMode::Mask only
+    bool doubleSided = false;            // no back-face culling; back faces lit as front faces
+    SamplerSettings sampler;
 };
 
 // PCM audio, decoded once at load: 32-bit float samples in [-1, 1],
@@ -93,6 +125,8 @@ WASP_API Result BakeFontAtlas(const FontAsset& font, f32 pixelHeight, FontAtlas&
 WASP_API f32 MeasureText(const FontAsset& font, std::string_view utf8, f32 pixelHeight);
 
 enum class ResourceKind : u8 { Mesh, Texture, Material, AudioClip, Font, Prefab, Count };
+
+struct CookedContentIndex; // internal: the cooked.manifest of a content directory
 enum class LoadState : u8 { None, Loading, Ready, Failed };
 
 template <class Asset>
@@ -124,8 +158,11 @@ public:
     ~ResourceManager(); // waits for the loader thread
 
     // UTF-8 folder that relative asset paths resolve against (default: the
-    // working directory). Does not unload what is loaded already.
+    // working directory). Does not unload what is loaded already. If the folder
+    // holds a cooked.manifest (written by CookContent, ADR 0023), resources it
+    // lists load from their cooked blobs; anything else loads from its file.
     void SetContentDirectory(std::string_view utf8Directory);
+    bool HasCookedContent() const { return m_cooked != nullptr; }
     const std::string& ContentDirectory() const { return m_contentDirectory; }
     // Off: Request() loads synchronously (deterministic tools and tests).
     void SetAsyncLoading(bool enabled) { m_async = enabled; }
@@ -187,6 +224,13 @@ public:
     const MeshAsset* Get(MeshHandle h) const { return Get<MeshAsset>(h); }
     u32 MeshCount() const { return Count<MeshAsset>(); }
 
+    // Loads 'path' from its source file (never from cooked content) and writes
+    // its cooked blob, and optionally the other files it was built from; the
+    // resource manager's own state is unchanged. Used by CookContent
+    // (<Wasp3D/Resources/Cook.h>).
+    Result CookResource(ResourceKind kind, std::string_view path, std::string& outBlob,
+                        std::vector<std::string>* outDependencies = nullptr);
+
     // "Meshes\\a.obj" -> "Meshes/a.obj"; false for paths that leave the content directory.
     static bool NormalizePath(std::string_view path, std::string& out);
 
@@ -213,6 +257,7 @@ private:
     const Slot* Find(ResourceKind kind, RawHandle h) const;
 
     std::string m_contentDirectory;
+    std::shared_ptr<const CookedContentIndex> m_cooked; // null: no cooked content
     bool m_async = true;
     std::unique_ptr<Pool[]> m_pools;
     std::unique_ptr<Loader> m_loader;

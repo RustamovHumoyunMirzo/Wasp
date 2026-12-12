@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     WaspRenderSurfaceDesc surface;
     WaspRenderStats stats;
     WaspScene* scene = NULL;
-    WaspObjectId camera = WASP_NULL_OBJECT, ground, cubeA, cubeB, orbit, moon, pyramid, gem;
+    WaspObjectId camera = WASP_NULL_OBJECT, ground, cubeA, cubeB, orbit, moon, pyramid, gem, glass;
     WNDCLASSA wc;
     HWND hwnd;
     RECT rect = {0, 0, 1280, 720};
@@ -166,6 +166,10 @@ int main(int argc, char** argv) {
      * the background; until then objects draw untextured. */
     SetString(scene, pyramid, "material", "Materials/pyramid.wmat");
     SetString(scene, ground, "material", "Materials/ground.wmat");
+    /* PBR materials: CubeB is metal; a translucent glass ball sits in front. */
+    SetString(scene, cubeB, "material", "Materials/metal.wmat");
+    glass = AddMesh(scene, "Glass", "builtin:sphere", WASP_NULL_OBJECT, 1.1f, 0.f, 1.6f, 1.f, 1.f, 1.f);
+    SetString(scene, glass, "material", "Materials/glass.wmat");
     /* A glTF 2.0 file placed as a prefab: its node hierarchy, mesh and material
      * (color factor plus an embedded PNG texture). Flat-shaded: it has no normals. */
     if (wasp_prefab_instantiate(scene, "Meshes/gem.gltf", WASP_NULL_OBJECT, &gem) != WASP_OK) {

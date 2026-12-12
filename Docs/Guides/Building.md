@@ -50,6 +50,7 @@ Build/windows-msvc/bin/Debug/HelloWaspWindow   # renders until closed; --frames 
 |---|---|---|
 | `WASP_BUILD_TESTS` | ON | build `WaspTests` |
 | `WASP_BUILD_SAMPLES` | ON | build `Samples/` |
+| `WASP_BUILD_TOOLS` | ON (OFF on Android and iOS) | build `Tools/` (`WaspCook`) |
 | `WASP_BUILD_SHARED` | ON (OFF on iOS) | shared `Wasp3D` + plugins. OFF = static libraries + host-registered languages (the iOS model, testable on desktop) |
 | `WASP_WITH_THEFORGE` | OFF (ON in the `*-msvc*`, `*-theforge` and `*-metal` presets) | build the TheForge render backend: Windows (MSVC, not MinGW), Android arm64, macOS, iOS. Configuration stops with an explanation elsewhere (Linux for now) |
 | `WASP_WARNINGS_AS_ERRORS` | ON | `-Werror` / `/WX` on Wasp targets (not third-party) |

@@ -102,6 +102,15 @@ Result ScriptHost::LoadFile(std::string_view path) {
     return {ErrorCode::NotSupported, "no script language handles this file extension"};
 }
 
+bool ScriptHost::HandlesFile(std::string_view path) const {
+    const std::filesystem::path p(reinterpret_cast<const char8_t*>(std::string(path).c_str()));
+    const std::string extension = p.extension().string();
+    for (const auto& lang : m_languages)
+        for (const std::string& ext : lang->extensions)
+            if (ext == extension) return true;
+    return false;
+}
+
 void ScriptHost::Update(float deltaSeconds) {
     for (const auto& lang : m_languages)
         if (lang->desc.update) lang->desc.update(lang->desc.userData, ToC(&m_engine), deltaSeconds);

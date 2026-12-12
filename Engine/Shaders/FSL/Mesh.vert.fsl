@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 //
-// Forward mesh pass. Binding 0: per-vertex position/normal/uv. Binding 1: per-instance
-// data written by the CPU each frame (clip transform columns, world 3x3 columns,
-// color), so the pass needs no descriptors.
+// Forward mesh pass. Binding 0: per-vertex position/normal/tangent/uv. Binding
+// 1: per-instance data written by the CPU each frame (clip transform columns,
+// world 3x4 columns, color, material numbers, camera position), so the pass
+// needs no constant buffers. 15 attributes: TheForge's maximum.
 
 STRUCT(VSInput)
 {
     DATA(float3, Position, POSITION);
     DATA(float3, Normal, NORMAL);
-    DATA(float2, Uv, TEXCOORD8); // order matters: Vulkan binds attributes by location
+    DATA(float4, Tangent, TANGENT);
+    DATA(float2, Uv, TEXCOORD8);     // order matters: Vulkan binds attributes by location
     DATA(float4, Mvp0, TEXCOORD0);
     DATA(float4, Mvp1, TEXCOORD1);
     DATA(float4, Mvp2, TEXCOORD2);
     DATA(float4, Mvp3, TEXCOORD3);
-    DATA(float4, World0, TEXCOORD4);
+    DATA(float4, World0, TEXCOORD4); // xyz: column 0 of the world 3x3; w: translation x
     DATA(float4, World1, TEXCOORD5);
     DATA(float4, World2, TEXCOORD6);
     DATA(float4, Color, TEXCOORD7);
+    DATA(float4, Material0, TEXCOORD9); // metallic, roughness, normal scale, occlusion strength
+    DATA(float4, Material1, COLOR);     // emissive rgb, alpha cutoff (< 0: no alpha test)
+    DATA(float4, Eye, BITANGENT);       // camera world position
 };
 
 STRUCT(VSOutput)
@@ -25,6 +30,12 @@ STRUCT(VSOutput)
     DATA(float4, Position, SV_Position);
     DATA(float4, Color, COLOR);
     DATA(float2, Uv, TEXCOORD0);
+    DATA(float3, WorldPos, TEXCOORD1);
+    DATA(float3, Normal, TEXCOORD2);
+    DATA(float4, Tangent, TEXCOORD3);
+    DATA(float4, Material0, TEXCOORD4);
+    DATA(float4, Material1, TEXCOORD5);
+    DATA(float3, Eye, TEXCOORD6);
 };
 
 ROOT_SIGNATURE(DefaultRootSignature)
@@ -34,11 +45,14 @@ VSOutput VS_MAIN(VSInput In)
     VSOutput Out;
     // Column-major: clip = col0 * x + col1 * y + col2 * z + col3
     Out.Position = In.Mvp0 * In.Position.x + In.Mvp1 * In.Position.y + In.Mvp2 * In.Position.z + In.Mvp3;
-
-    float3 normal = normalize(In.World0.xyz * In.Normal.x + In.World1.xyz * In.Normal.y + In.World2.xyz * In.Normal.z);
-    float3 lightDir = normalize(float3(0.4f, 1.0f, 0.3f));
-    float  diffuse = max(dot(normal, lightDir), 0.0f);
-    Out.Color = float4(In.Color.rgb * (0.25f + 0.75f * diffuse), In.Color.a);
+    Out.WorldPos = In.World0.xyz * In.Position.x + In.World1.xyz * In.Position.y + In.World2.xyz * In.Position.z +
+                   float3(In.World0.w, In.World1.w, In.World2.w);
+    Out.Normal = In.World0.xyz * In.Normal.x + In.World1.xyz * In.Normal.y + In.World2.xyz * In.Normal.z;
+    Out.Tangent = float4(In.World0.xyz * In.Tangent.x + In.World1.xyz * In.Tangent.y + In.World2.xyz * In.Tangent.z, In.Tangent.w);
+    Out.Color = In.Color;
     Out.Uv = In.Uv;
+    Out.Material0 = In.Material0;
+    Out.Material1 = In.Material1;
+    Out.Eye = In.Eye.xyz;
     RETURN(Out);
 }

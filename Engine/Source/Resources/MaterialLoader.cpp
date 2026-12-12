@@ -77,20 +77,76 @@ Result ParseMaterial(std::string_view text, MaterialAsset& out, std::string& err
             header = true;
             continue;
         }
+        auto quotedPath = [&](std::string& target) {
+            usize i = 0;
+            while (i < rest.size() && IsSpace(rest[i])) ++i;
+            rest.remove_prefix(i);
+            if (rest.size() < 2 || rest.front() != '"') return false;
+            const usize close = rest.find('"', 1);
+            if (close == std::string_view::npos) return false;
+            target.assign(rest.substr(1, close - 1));
+            rest.remove_prefix(close + 1);
+            return true;
+        };
+        auto number = [&](f32& target, f32 lo, f32 hi) {
+            f32 v = 0;
+            if (!Number(Token(rest), v) || v < lo || v > hi) return false;
+            target = v;
+            return true;
+        };
+        auto choice = [&](std::initializer_list<std::string_view> names, int& index) {
+            const std::string_view word = Token(rest);
+            index = 0;
+            for (std::string_view n : names) {
+                if (word == n) return true;
+                ++index;
+            }
+            return false;
+        };
+        constexpr f32 kBig = 1e6f;
+        int pick = 0;
+        std::string* texture = key == "baseTexture"               ? &out.baseTexture
+                               : key == "metallicRoughnessTexture" ? &out.metallicRoughnessTexture
+                               : key == "normalTexture"            ? &out.normalTexture
+                               : key == "occlusionTexture"         ? &out.occlusionTexture
+                               : key == "emissiveTexture"          ? &out.emissiveTexture
+                                                                   : nullptr;
         if (key == "baseColor") {
             f32 c[4];
             for (f32& v : c)
                 if (!Number(Token(rest), v)) return fail("baseColor expects four numbers");
             out.baseColor = {c[0], c[1], c[2], c[3]};
-        } else if (key == "baseTexture") {
-            usize i = 0;
-            while (i < rest.size() && IsSpace(rest[i])) ++i;
-            rest.remove_prefix(i);
-            if (rest.size() < 2 || rest.front() != '"') return fail("baseTexture expects a quoted path");
-            const usize close = rest.find('"', 1);
-            if (close == std::string_view::npos) return fail("unterminated string");
-            out.baseTexture.assign(rest.substr(1, close - 1));
-            rest.remove_prefix(close + 1);
+        } else if (texture) {
+            if (!quotedPath(*texture)) return fail("expected a quoted texture path");
+        } else if (key == "metallic") {
+            if (!number(out.metallic, 0.f, 1.f)) return fail("metallic expects a number in 0..1");
+        } else if (key == "roughness") {
+            if (!number(out.roughness, 0.f, 1.f)) return fail("roughness expects a number in 0..1");
+        } else if (key == "normalScale") {
+            if (!number(out.normalScale, -kBig, kBig)) return fail("normalScale expects a number");
+        } else if (key == "occlusionStrength") {
+            if (!number(out.occlusionStrength, 0.f, 1.f)) return fail("occlusionStrength expects a number in 0..1");
+        } else if (key == "emissive") {
+            f32 c[3];
+            for (f32& v : c)
+                if (!Number(Token(rest), v) || v < 0.f) return fail("emissive expects three non-negative numbers");
+            out.emissive = {c[0], c[1], c[2], 1.f};
+        } else if (key == "alphaMode") {
+            if (!choice({"opaque", "mask", "blend"}, pick)) return fail("alphaMode expects opaque, mask or blend");
+            out.alphaMode = AlphaMode(pick);
+        } else if (key == "alphaCutoff") {
+            if (!number(out.alphaCutoff, 0.f, 1.f)) return fail("alphaCutoff expects a number in 0..1");
+        } else if (key == "doubleSided") {
+            if (!choice({"false", "true"}, pick)) return fail("doubleSided expects true or false");
+            out.doubleSided = pick == 1;
+        } else if (key == "filter" || key == "mipFilter") {
+            if (!choice({"linear", "nearest"}, pick)) return fail("expected linear or nearest");
+            if (key == "filter") out.sampler.magFilter = out.sampler.minFilter = TextureFilter(pick);
+            else out.sampler.mipFilter = TextureFilter(pick);
+        } else if (key == "wrap" || key == "wrapU" || key == "wrapV") {
+            if (!choice({"repeat", "clamp", "mirror"}, pick)) return fail("expected repeat, clamp or mirror");
+            if (key != "wrapV") out.sampler.wrapU = TextureWrap(pick);
+            if (key != "wrapU") out.sampler.wrapV = TextureWrap(pick);
         } else {
             WASP_LOG_WARNING("material line %u: unknown key '%.*s' skipped", unsigned(lineNumber), int(key.size()), key.data());
             continue;

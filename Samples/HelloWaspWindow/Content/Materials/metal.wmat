@@ -1,0 +1,5 @@
+wasp-material 1
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+metallic 1
+roughness 0.3

@@ -29,6 +29,9 @@ set(WASP3D_SOURCES
     Source/Resources/FontLoader.cpp
     Source/Resources/GltfLoader.cpp
     Source/Resources/Json.cpp
+    Source/Resources/Ktx2Loader.cpp
+    Source/Resources/Cook.cpp
+    Source/Resources/CookedAsset.cpp
     Source/Prefab/Prefab.cpp
     Source/Prefab/PrefabFlatten.cpp
     Source/Prefab/PrefabLive.cpp
@@ -76,6 +79,39 @@ target_include_directories(wasp_stb_image PRIVATE
     "${PROJECT_SOURCE_DIR}/ThirdParty/TheForge/Common_3/Utilities/ThirdParty/OpenSource/Nothings")
 set_target_properties(wasp_stb_image PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden FOLDER "ThirdParty")
 target_sources(Wasp3D PRIVATE $<TARGET_OBJECTS:wasp_stb_image>)
+# zstd (KTX2 supercompression, ADR 0021): the decompressor bundled with
+# TheForge. The TheForge library already contains it. Other builds compile a
+# copy made here at configure time: TheForge's common/debug.h includes
+# TheForge's logging header (which needs TheForge's platform config), so the
+# copy replaces that one include. ThirdParty/ itself is never edited.
+set(WASP_ZSTD_DIR "${PROJECT_SOURCE_DIR}/ThirdParty/TheForge/Common_3/Utilities/ThirdParty/OpenSource/zstd")
+target_include_directories(Wasp3D SYSTEM PRIVATE "${WASP_ZSTD_DIR}")
+if(NOT WASP_WITH_THEFORGE)
+    set(_wasp_zstd_copy "${CMAKE_BINARY_DIR}/ThirdParty/zstd")
+    set(_wasp_zstd_sources
+        common/debug.c common/entropy_common.c common/error_private.c common/fse_decompress.c
+        common/xxhash.c common/zstd_common.c
+        decompress/huf_decompress.c decompress/zstd_ddict.c decompress/zstd_decompress.c decompress/zstd_decompress_block.c)
+    file(GLOB _wasp_zstd_headers RELATIVE "${WASP_ZSTD_DIR}" "${WASP_ZSTD_DIR}/*.h" "${WASP_ZSTD_DIR}/common/*.h" "${WASP_ZSTD_DIR}/decompress/*.h")
+    set(_wasp_zstd_files)
+    foreach(_file ${_wasp_zstd_sources} ${_wasp_zstd_headers})
+        file(READ "${WASP_ZSTD_DIR}/${_file}" _content)
+        if(_file STREQUAL "common/debug.h")
+            string(REPLACE "#include \"../../../../Interfaces/ILog.h\""
+                "#define COMPILE_ASSERT(c) { enum { wasp_zstd_static_assert = 1 / (int)(!!(c)) }; } /* Wasp: was TheForge's ILog.h */"
+                _content "${_content}")
+        endif()
+        file(WRITE "${_wasp_zstd_copy}/${_file}.tmp" "${_content}")
+        file(COPY_FILE "${_wasp_zstd_copy}/${_file}.tmp" "${_wasp_zstd_copy}/${_file}" ONLY_IF_DIFFERENT)
+        file(REMOVE "${_wasp_zstd_copy}/${_file}.tmp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WASP_ZSTD_DIR}/${_file}")
+    endforeach()
+    list(TRANSFORM _wasp_zstd_sources PREPEND "${_wasp_zstd_copy}/")
+    add_library(wasp_zstd OBJECT ${_wasp_zstd_sources})
+    target_compile_definitions(wasp_zstd PRIVATE ZSTD_DISABLE_ASM=1)
+    set_target_properties(wasp_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden FOLDER "ThirdParty")
+    target_sources(Wasp3D PRIVATE $<TARGET_OBJECTS:wasp_zstd>)
+endif()
 if(WASP_WITH_THEFORGE)
     # The only engine sources that see TheForge (rule: no graphics API types
     # outside Engine/Source/Render/<Backend>/).

@@ -1,0 +1,7 @@
+wasp-material 1
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+# Translucent: blended over what is behind it, drawn back to front.
+baseColor 0.75 0.9 1 0.35
+roughness 0.05
+alphaMode blend

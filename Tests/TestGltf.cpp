@@ -359,3 +359,64 @@ WASP_TEST(GltfMaterialsTexturesAndPrimitives) {
     WASP_CHECK(!resources.Load("Meshes/sign.glb#mesh=0", badTexture).IsOk());
     WASP_CHECK(!resources.Load("Meshes/sign.glb", badMaterial).IsOk()); // which material?
 }
+
+// Every metallic-roughness material input: factors, five texture slots,
+// sampler, alpha mode, double-sidedness, emissive strength, and the
+// KHR_texture_basisu fallback to the plain source.
+WASP_TEST(GltfPbrMaterials) {
+    GltfContent content;
+    const std::string json = QuadJson(R"({"byteLength":140,"uri":"quad.bin"})", R"([{"mesh":0}])", R"(
+      "extensionsUsed":["KHR_materials_emissive_strength","KHR_texture_basisu"],
+      "materials":[
+        {"name":"Full",
+         "pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,0.75],"baseColorTexture":{"index":0},
+                                 "metallicFactor":0.25,"roughnessFactor":0.75,"metallicRoughnessTexture":{"index":1}},
+         "normalTexture":{"index":2,"scale":0.5},
+         "occlusionTexture":{"index":0,"strength":0.3},
+         "emissiveTexture":{"index":1},"emissiveFactor":[1,0.5,0],
+         "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}},
+         "alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true},
+        {"name":"Defaults"},
+        {"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":1}}}],
+      "samplers":[{"magFilter":9728,"minFilter":9984,"wrapS":33071,"wrapT":33648}],
+      "textures":[{"source":0,"sampler":0},{"source":1},
+                  {"source":0,"extensions":{"KHR_texture_basisu":{"source":2}}}],
+      "images":[{"uri":"a.png"},{"uri":"b.png"},{"uri":"c.ktx2"}],)");
+    content.Write("Meshes/pbr.gltf", json);
+    content.Write("Meshes/quad.bin", QuadBuffer());
+
+    auto engine = MakeTestEngine();
+    WASP_REQUIRE(engine);
+    ResourceManager& resources = engine->Resources();
+    resources.SetContentDirectory(content.root.string());
+    resources.SetAsyncLoading(false);
+
+    MaterialHandle full, defaults, blend;
+    WASP_REQUIRE(resources.Load("Meshes/pbr.gltf#material=0", full).IsOk());
+    const MaterialAsset* m = resources.Get(full);
+    WASP_CHECK(m->baseColor == Color(1.f, 0.5f, 0.25f, 0.75f) && m->baseTexture == "Meshes/a.png");
+    WASP_CHECK(Near(m->metallic, 0.25f) && Near(m->roughness, 0.75f) && m->metallicRoughnessTexture == "Meshes/b.png");
+    WASP_CHECK(m->normalTexture == "Meshes/a.png" && Near(m->normalScale, 0.5f)); // basisu source skipped: plain source used
+    WASP_CHECK(m->occlusionTexture == "Meshes/a.png" && Near(m->occlusionStrength, 0.3f));
+    WASP_CHECK(m->emissiveTexture == "Meshes/b.png" && Near(m->emissive.r, 4.f) && Near(m->emissive.g, 2.f) && Near(m->emissive.b, 0.f));
+    WASP_CHECK(m->alphaMode == AlphaMode::Mask && Near(m->alphaCutoff, 0.25f) && m->doubleSided);
+    WASP_CHECK(m->sampler.magFilter == TextureFilter::Nearest && m->sampler.minFilter == TextureFilter::Nearest &&
+               m->sampler.mipFilter == TextureFilter::Nearest);
+    WASP_CHECK(m->sampler.wrapU == TextureWrap::Clamp && m->sampler.wrapV == TextureWrap::Mirror);
+
+    WASP_REQUIRE(resources.Load("Meshes/pbr.gltf#material=1", defaults).IsOk());
+    m = resources.Get(defaults); // glTF defaults: fully metallic and rough, opaque, one-sided
+    WASP_CHECK(Near(m->metallic, 1.f) && Near(m->roughness, 1.f) && m->alphaMode == AlphaMode::Opaque && !m->doubleSided);
+    WASP_CHECK(m->baseTexture.empty() && m->normalTexture.empty() && m->emissive.r == 0.f);
+    WASP_CHECK(m->sampler == SamplerSettings{});
+
+    WASP_REQUIRE(resources.Load("Meshes/pbr.gltf#material=2", blend).IsOk());
+    m = resources.Get(blend); // second UV set: not supported, so no texture
+    WASP_CHECK(m->alphaMode == AlphaMode::Blend && m->baseTexture.empty());
+
+    // Imported meshes get tangents: the quad's UVs run along +X.
+    MeshHandle quad;
+    WASP_REQUIRE(resources.Load("Meshes/pbr.gltf", quad).IsOk());
+    for (const MeshVertex& v : resources.Get(quad)->vertices)
+        WASP_CHECK(Near(v.tangent[0], 1.f) && Near(v.tangent[1], 0.f) && Near(v.tangent[2], 0.f) && Near(std::fabs(v.tangent[3]), 1.f));
+}

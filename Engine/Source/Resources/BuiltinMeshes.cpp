@@ -49,7 +49,7 @@ void MakeSphere(MeshAsset& mesh, u32 slices = 32, u32 stacks = 16) {
             const f32 theta = 2.f * pi * f32(slice) / f32(slices);
             const f32 n[3] = {std::sin(phi) * std::cos(theta), std::cos(phi), -std::sin(phi) * std::sin(theta)};
             mesh.vertices.push_back({{n[0] * 0.5f, n[1] * 0.5f, n[2] * 0.5f}, {n[0], n[1], n[2]},
-                                     {f32(slice) / f32(slices), f32(stack) / f32(stacks)}});
+                                     {f32(slice) / f32(slices), f32(stack) / f32(stacks)}, {1.f, 0.f, 0.f, 1.f}}); // tangents computed below
         }
     }
     const u32 row = slices + 1;
@@ -68,6 +68,7 @@ bool MakeBuiltinMesh(std::string_view name, MeshAsset& out) {
     else if (name == "builtin:plane") MakePlane(out);
     else if (name == "builtin:sphere") MakeSphere(out);
     else return false;
+    out.ComputeTangents();
     out.ComputeBounds();
     return true;
 }

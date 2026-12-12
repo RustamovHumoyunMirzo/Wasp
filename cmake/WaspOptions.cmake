@@ -5,6 +5,12 @@
 
 option(WASP_BUILD_TESTS   "Build the Wasp unit tests"                         ON)
 option(WASP_BUILD_SAMPLES "Build sample hosts that load Wasp3D"                 ON)
+if(IOS OR ANDROID)
+    set(_wasp_tools_default OFF)
+else()
+    set(_wasp_tools_default ON)
+endif()
+option(WASP_BUILD_TOOLS   "Build the command line tools (WaspCook); desktop only" ${_wasp_tools_default})
 option(WASP_WITH_THEFORGE "Build the TheForge render backend (needs MSVC/Xcode/clang toolchain supported by TheForge)" OFF)
 option(WASP_WARNINGS_AS_ERRORS "Treat compiler warnings as errors"            ON)
 option(WASP_ENABLE_ASSERTS "Keep WASP_ASSERT checks in release builds"        OFF)
@@ -24,6 +30,9 @@ if(IOS)
     # The editor, tests and console samples do not target iOS.
     set(WASP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(WASP_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+endif()
+if(IOS OR ANDROID)
+    set(WASP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 endif()
 
 set(WASP_THEFORGE_DIR "${CMAKE_SOURCE_DIR}/ThirdParty/TheForge" CACHE PATH "Path to the TheForge checkout")

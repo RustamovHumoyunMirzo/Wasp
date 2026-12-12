@@ -5,6 +5,25 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- Asset cooking (ADR 0023): `CookContent` (`<Wasp3D/Resources/Cook.h>`) and
+  the `WaspCook` tool (`Tools/`, `WASP_BUILD_TOOLS`) write a shipping content
+  folder: a decoded blob per resource (every kind, every glTF part), a
+  `cooked.manifest`, text scenes as binary scenes, other files copied.
+  `ResourceManager` loads listed resources from their blobs
+  (`HasCookedContent`, `CookResource`); `ScriptHost::HandlesFile`.
+- PBR materials (ADR 0022): `MaterialAsset` follows glTF's metallic-roughness
+  model (metallic, roughness, normal, occlusion and emissive maps, alpha
+  modes, double-sided, sampler settings); new `.wmat` keys; full glTF
+  material import (with `KHR_materials_emissive_strength`, samplers, and the
+  plain source of `KHR_texture_basisu` textures). `MeshVertex` gains tangents
+  (glTF TANGENT, or computed). `builtin:normal`.
+- TheForge renderer: per-pixel GGX lighting, normal mapping, alpha mask and
+  blend (sorted back to front), double-sided materials, per-material samplers,
+  sRGB/linear texture views. `HelloWaspWindow` shows a KTX2 normal-mapped
+  floor, a metal cube and a glass ball.
+- KTX2 textures (ADR 0021): own reader, 8-bit formats, zstd supercompression
+  via TheForge's bundled zstd (compiled into non-TheForge builds too). Basis
+  Universal and block-compressed formats are refused with a message.
 - glTF materials and textures (ADR 0020): `#material=K` and `#image=I`
   resources (base color factor and texture; images embedded in the file or
   external), `#mesh=M&primitive=P` meshes; glTF prefabs give every primitive

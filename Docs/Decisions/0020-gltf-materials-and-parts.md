@@ -36,4 +36,5 @@ and every scripting language, for a gain an object per primitive also gives.
   renderer instances anyway.
 - Not imported yet: metallic, roughness, normal, occlusion and emissive maps;
   alpha modes; samplers; texture transforms; KTX2/Basis images. They will
-  come with a PBR material model.
+  come with a PBR material model. (Done in ADR 0021 and ADR 0022, except
+  texture transforms and Basis.)
