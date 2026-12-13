@@ -768,7 +768,7 @@ private:
         Texture* maps[kMapCount];
         for (u32 i = 0; i < kMapCount; ++i) {
             maps[i] = key.maps[i];
-            params[i].mIndex = kSlots[i];
+            params[i].mIndex = kSlots[i] & 0xFFFu; // a 12-bit field; SRT indices are small
             params[i].ppTextures = &maps[i];
         }
         DescriptorDataRange range = {index * kMaterialSlotSize, kMaterialSlotSize, 0};

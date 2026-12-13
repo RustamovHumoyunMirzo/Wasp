@@ -5,7 +5,7 @@
 # (Samples/HelloWaspAndroid, built with Gradle, which builds this whole tree).
 add_library(HelloWaspAndroid SHARED main.c
     "${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c")
-target_include_directories(HelloWaspAndroid PRIVATE "${ANDROID_NDK}/sources/android/native_app_glue")
+target_include_directories(HelloWaspAndroid SYSTEM PRIVATE "${ANDROID_NDK}/sources/android/native_app_glue")
 target_link_libraries(HelloWaspAndroid PRIVATE wasp_demo_scene Wasp::CompileOptions android log)
 # The glue's entry point must stay exported (NativeActivity looks it up).
 target_link_options(HelloWaspAndroid PRIVATE "-uANativeActivity_onCreate")

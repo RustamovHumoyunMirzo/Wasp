@@ -230,6 +230,8 @@ endif()
 add_library(Wasp::TheForge ALIAS wasp_theforge)
 set_target_properties(wasp_theforge PROPERTIES OUTPUT_NAME "TheForge" FOLDER "ThirdParty")
 target_include_directories(wasp_theforge SYSTEM PUBLIC "${WASP_THEFORGE_DIR}" "${TF}")
+# zstd's x86-64 Huffman decoder is an assembly file TheForge does not build: use the C one.
+target_compile_definitions(wasp_theforge PRIVATE ZSTD_DISABLE_ASM=1)
 target_compile_definitions(wasp_theforge PUBLIC
     EXTERNAL_CONFIG_FILEPATH="${WASP_THEFORGE_CONFIG}"
     WASP_THEFORGE_API_${WASP_THEFORGE_API}=1)
@@ -298,7 +300,8 @@ if(WASP_THEFORGE_PLATFORM STREQUAL "APPLE")
     target_compile_options(wasp_theforge PRIVATE $<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>)
     target_link_libraries(wasp_theforge PUBLIC
         "-framework Foundation" "-framework Metal" "-framework MetalKit"
-        "-framework MetalPerformanceShaders" "-framework QuartzCore" "-framework IOKit")
+        "-framework MetalPerformanceShaders" "-framework QuartzCore" "-framework IOKit"
+        "-framework CoreGraphics" "-framework CoreVideo")
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         target_link_libraries(wasp_theforge PUBLIC "-framework UIKit")
     else()
