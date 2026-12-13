@@ -70,6 +70,19 @@
       }
     },
     {
+      "name": "macos-metal",
+      "displayName": "macOS (Ninja Debug, TheForge / Metal)",
+      "inherits": "ninja-debug",
+      "cacheVariables": {
+        "WASP_WITH_THEFORGE": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
       "name": "macos-xcode",
       "displayName": "Xcode",
       "inherits": "base",
@@ -111,6 +124,14 @@
       "inherits": "ios-xcode",
       "cacheVariables": {
         "WASP_WITH_THEFORGE": "ON"
+      }
+    },
+    {
+      "name": "ios-simulator-metal",
+      "displayName": "iOS Simulator (Xcode, arm64): TheForge / Metal",
+      "inherits": "ios-xcode-metal",
+      "cacheVariables": {
+        "CMAKE_OSX_SYSROOT": "iphonesimulator"
       }
     },
     {
@@ -163,6 +184,10 @@
       "configurePreset": "linux-vulkan"
     },
     {
+      "name": "macos-metal",
+      "configurePreset": "macos-metal"
+    },
+    {
       "name": "windows-msvc-debug",
       "configurePreset": "windows-msvc",
       "configuration": "Debug"
@@ -206,6 +231,13 @@
     {
       "name": "linux-vulkan",
       "configurePreset": "linux-vulkan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-metal",
+      "configurePreset": "macos-metal",
       "output": {
         "outputOnFailure": true
       }

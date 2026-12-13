@@ -27,9 +27,9 @@ if(IOS AND WASP_BUILD_SHARED)
     message(FATAL_ERROR "WASP_BUILD_SHARED must be OFF on iOS (no runtime code loading).")
 endif()
 if(IOS)
-    # The editor, tests and console samples do not target iOS.
+    # The editor and the tests do not target iOS; of the samples only the UIKit
+    # host (HelloWaspUIKit, with the TheForge backend) does.
     set(WASP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(WASP_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
 endif()
 if(IOS OR ANDROID)
     set(WASP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)

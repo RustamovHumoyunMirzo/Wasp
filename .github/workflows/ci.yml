@@ -148,32 +148,55 @@ jobs:
         run: .github/scripts/ci-report.sh
 
   macos:
-    name: macOS (Apple Clang)
+    name: macOS ${{ matrix.name }}
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: core, preset: ninja-debug }
+          - { name: Metal, preset: macos-metal }
     steps:
       - uses: actions/checkout@v5
       - run: brew install ninja
       - run: git submodule update --init --depth 1
-      - name: Build and test
+      - name: Build
         run: |
-          .github/scripts/ci-run.sh configure cmake --preset ninja-debug
-          .github/scripts/ci-run.sh build cmake --build --preset ninja-debug
-          .github/scripts/ci-run.sh test ctest --preset ninja-debug
-          cd Build/ninja-debug/bin && ../../../.github/scripts/ci-run.sh hellowasp ./HelloWasp
+          .github/scripts/ci-run.sh configure cmake --preset ${{ matrix.preset }}
+          .github/scripts/ci-run.sh build cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        # The Metal preset also runs the gpu-labelled HelloWaspCocoa tests.
+        run: |
+          .github/scripts/ci-run.sh test ctest --preset ${{ matrix.preset }}
+          cd Build/${{ matrix.preset }}/bin && ../../../.github/scripts/ci-run.sh hellowasp ./HelloWasp
       - name: Report
         if: failure()
         run: .github/scripts/ci-report.sh
 
   ios:
-    name: iOS (static, arm64)
+    name: iOS ${{ matrix.name }}
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "core (static)", preset: ios-xcode, sdk: iphoneos }
+          - { name: "Metal device build", preset: ios-xcode-metal, sdk: iphoneos }
+          - { name: "Metal Simulator run", preset: ios-simulator-metal, sdk: iphonesimulator }
     steps:
       - uses: actions/checkout@v5
       - run: git submodule update --init --depth 1
       - name: Build
         run: |
-          .github/scripts/ci-run.sh configure cmake --preset ios-xcode
-          .github/scripts/ci-run.sh build cmake --build Build/ios-xcode --config Debug -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+          signing="CODE_SIGNING_ALLOWED=NO"
+          [ "${{ matrix.sdk }}" = iphonesimulator ] && signing="CODE_SIGN_IDENTITY=-"
+          .github/scripts/ci-run.sh configure cmake --preset ${{ matrix.preset }}
+          .github/scripts/ci-run.sh build cmake --build Build/${{ matrix.preset }} --config Debug -- -sdk ${{ matrix.sdk }} $signing
+      - name: Run in the Simulator
+        if: matrix.sdk == 'iphonesimulator'
+        run: |
+          app=$(find Build/${{ matrix.preset }}/bin -name HelloWaspUIKit.app -type d | head -1)
+          .github/scripts/ci-run.sh simulator .github/scripts/ios-simulator-run.sh "$app" org.wasp.HelloWaspUIKit 120
       - name: Report
         if: failure()
         run: .github/scripts/ci-report.sh
