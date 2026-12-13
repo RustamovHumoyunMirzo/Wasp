@@ -32,10 +32,10 @@ has its own glTF importer instead (ADR 0018).
 | volk (Vulkan loader shim) | MIT | compiled into `Wasp3D` (Vulkan builds) |
 | Vulkan Memory Allocator | MIT | compiled into `Wasp3D` (Vulkan builds) |
 | Vulkan headers | Apache-2.0 (or MIT) | compile time |
-| Khronos validation layer (`VkLayer_khronos_validation.dll/.json`) | Apache-2.0 | copied next to the binaries in Vulkan builds; loaded in debug builds |
-| glslangValidator | BSD-3-Clause / Apache-2.0 family | build time only (Vulkan shaders) |
+| Khronos validation layer (`VkLayer_khronos_validation.dll/.json`) | Apache-2.0 | copied next to the binaries in Windows Vulkan builds; loaded in debug builds (Linux uses the system's layer, nothing is bundled) |
+| glslangValidator | BSD-3-Clause / Apache-2.0 family | build time only (Vulkan shaders; Windows and Linux hosts) |
 | Android Frame Pacing (Swappy, `agdk/libs/.../libswappy_static.a`, Google AGDK) | Apache-2.0 (`agdk/LICENSE`) | linked statically into `Wasp3D.so` (Android); TheForge's Vulkan renderer requires it |
-| Khronos validation layer for Android (`libVkLayer_khronos_validation.so`) | Apache-2.0 | copied next to `Wasp3D.so` (Android builds); loaded in debug builds |
+| Khronos validation layer for Android (`libVkLayer_khronos_validation.so`) | Apache-2.0 | copied next to `libWasp3D.so` (Android builds); loaded in debug builds |
 | NDK `android_native_app_glue.h` | Apache-2.0 | compile time only (TheForge's OS header includes it) |
 | Apple frameworks (Metal, MetalKit, QuartzCore, …) | system libraries | linked on macOS / iOS (system-library exception) |
 | Python 3.6 embeddable (`Tools/python-3.6.0-embed-amd64`), FSL compiler | PSF / Apache-2.0 | build time only |

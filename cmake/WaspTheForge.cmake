@@ -21,7 +21,6 @@
 #   Apple    Examples_3/Unit_Tests/macOS_Xcode/The-Forge (macOS and iOS targets)
 #
 #   Linux    Examples_3/Unit_Tests/SteamOS_CodeLite/{OSBase,Renderer}
-#
 # Status and CI coverage: Docs/Architecture/Platforms.md.
 
 set(TF "${WASP_THEFORGE_DIR}/Common_3")

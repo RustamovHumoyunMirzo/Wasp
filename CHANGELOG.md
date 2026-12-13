@@ -5,6 +5,25 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- CI on GitHub Actions (`.github/workflows/ci.yml`, ADR 0027): Windows MSVC
+  (D3D12, Vulkan) and MinGW, Linux GCC/Clang/static/ASan+UBSan and Vulkan, macOS
+  (core, Metal), iOS (static, Metal device and Simulator builds), Android NDK and
+  an emulator job. Failed steps publish their errors as run-page annotations.
+- `WASP_SANITIZERS` CMake option (GCC/Clang).
+- Platform hosts sharing one demo scene (`Samples/Common`): `HelloWaspX11`
+  (Linux), `HelloWaspCocoa` (macOS), `HelloWaspUIKit` (iOS app), `HelloWaspAndroid`
+  (NativeActivity + Gradle). The GPU smoke tests use the platform's host.
+- Linux TheForge backend (Vulkan; Xlib and Wayland surfaces) and presets
+  `linux-vulkan`, `macos-metal`, `ios-simulator-metal`.
+### Changed
+- Android libraries carry the `lib` prefix (`libWasp3D.so`,
+  `libWaspScript<Lang>.so`) so APKs install them; plugin discovery follows.
+- A bare file name passed to the dynamic library loader means the current
+  directory on every platform.
+- Engine creation with the TheForge backend fails with `WASP_ERROR_NOT_SUPPORTED`
+  ("no supported GPU") instead of crashing when only software Vulkan exists.
+- The root build no longer overrides output directories a parent build (Gradle)
+  already set.
 - Lua 5.4 scripting, the first real language (M3, ADR 0026):
   - New plugin `WaspScriptLua` (`Scripting/Lua`, plain C on the C ABI); new
     submodule `ThirdParty/lua` (v5.4.9, MIT).

@@ -21,9 +21,10 @@ Engineering view of it: [`Docs/Architecture/ObjectModel.md`](Docs/Architecture/O
 Runtime = `Wasp3D` shared library (`Wasp3D.dll` / `.so` / `.dylib`). Rendering
 uses **TheForge** (`ThirdParty/TheForge`, git submodule pinned to v1.63), one
 graphics API per build (`WASP_THEFORGE_API`): Direct3D 12 or Vulkan on
-Windows/MSVC (tested), Vulkan on Android arm64 (cross-built, not run yet), Metal
-on macOS/iOS (written, not built yet). Linux (Vulkan) is next. TheForge has no
-OpenGL or D3D11 renderer.
+Windows/MSVC, Vulkan on Linux and Android arm64, Metal on macOS/iOS. CI builds all
+of them; rendering is verified on Windows (locally) and macOS (CI); Linux, Android
+and iOS still need a real GPU/device (status: `Docs/Architecture/Platforms.md`).
+TheForge has no OpenGL or D3D11 renderer.
 The host owns windows and passes a surface to the engine (ADR 0007).
 **Platforms** ([details](Docs/Architecture/Platforms.md)):
 
@@ -43,7 +44,8 @@ with `WASP_BUILD_SHARED=OFF`, and the host registers languages itself.
 | `Engine/Include/Wasp3D/` | C++ API (same-toolchain consumers only). Layout mirrors `Engine/Source/`. |
 | `Engine/Source/` | Engine implementation. `Internal/` and `Platform/` are private. |
 | `Scripting/<Lang>/` | One scripting-language plugin per folder (`WaspScript<Lang>`). `Example/` is the minimal reference; `Lua/` is the real one (Lua 5.4, script API in its `README.md`). |
-| `Samples/` | Hosts in pure C, which proves the C ABI is sufficient. `HelloWasp` (console, Null renderer), `HelloWaspWindow` (Win32 window, TheForge). |
+| `Samples/` | Hosts on the C ABI only. `HelloWasp` (console, Null renderer); `Common/` (the demo scene and its content, shared by every window host); window hosts `HelloWaspWindow` (Win32), `HelloWaspX11` (Linux), `HelloWaspCocoa` (macOS), `HelloWaspUIKit` (iOS app), `HelloWaspAndroid` (NativeActivity + Gradle). Each takes `--frames N`. |
+| `.github/` | CI workflow (`workflows/ci.yml`) and its scripts (`scripts/`: step logging, failure annotations, emulator run). |
 | `Engine/Shaders/FSL/` | Engine shaders in TheForge's FSL, compiled at build time (`shaders.list`). |
 | `Tools/` | Desktop command line tools (`WaspCook`: cooks a content folder for shipping), C++ API. Not built for Android/iOS (`WASP_BUILD_TOOLS`). |
 | `Tests/` | Unit tests (`WaspTests`, self-contained framework in `WaspTest.h`); `Tests/GameModule/` is the reference native game module. |
@@ -77,7 +79,13 @@ cmake --preset windows-msvc-vulkan           # same three steps for Vulkan
 
 Android (needs `ANDROID_NDK_HOME`; cross-build only, nothing runs on Windows):
 `cmake --preset android-arm64-theforge` + `cmake --build --preset android-arm64-theforge`.
-Apple presets (`macos-xcode-metal`, `ios-xcode-metal`) need a Mac.
+Linux (`linux-vulkan`) and Apple presets (`macos-metal`, `ios-xcode-metal`,
+`ios-simulator-metal`) need those hosts.
+
+**CI** (GitHub Actions, `.github/workflows/ci.yml`) covers everything this machine
+cannot: Linux (GCC, Clang, static, sanitizers, Vulkan), macOS, iOS and the Android
+emulator. Read results at the repository's Actions page; a failed step's errors
+appear as annotations on the run page (no sign-in needed). Keep every job green.
 
 Warnings are errors (`WASP_WARNINGS_AS_ERRORS=ON`). Fix them, do not silence them
 (TheForge's own sources are exempt). On this Windows machine both MinGW g++ 15

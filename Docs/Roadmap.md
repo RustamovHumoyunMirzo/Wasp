@@ -12,7 +12,7 @@
 - [x] TheForge submodule (v1.63)
 - [x] Platform layer: detection macros, static linking model for iOS (runtime-only target)
 
-## M1: TheForge rendering (remaining steps need hardware: arm64 Android device, Mac, Linux host)
+## M1: TheForge rendering (remaining steps need hardware with a real GPU: arm64 Android device, iOS device, Linux GPU)
 - [x] MSVC build; TheForge built as a CMake static library (D3D12), no TheForge edits (ADR 0008)
 - [x] FSL shader compilation in the build (`wasp_add_fsl_shaders`)
 - [x] TheForge backend: device, swapchain, reverse-Z depth, instanced forward pass drawing `MeshObject`s per `Camera` (priority, clear color), built-in cube/plane/sphere
@@ -23,9 +23,15 @@
 - [x] Device-lost recovery (renderer recreated in place; debug simulation hook + GPU test)
 - [x] Android arm64 (Vulkan) backend: OS layer, APK asset staging, `wasp_android_set_activity` (ADR 0010); cross-built, 0 warnings
 - [x] macOS / iOS (Metal) backend: source lists, Objective-C++ build, Cocoa/UIKit surfaces, presets; FSL to Metal translation checked
-- [ ] Run Android on an arm64 device or emulator image; Android host sample (NativeActivity + Gradle)
-- [ ] Build and run on a Mac (macOS and iOS); Cocoa / UIKit host samples
-- [ ] Linux (Vulkan): OS source list, Xlib / Wayland surfaces
+- [x] Shared demo scene (`Samples/Common`) and one host per platform: Win32, X11, Cocoa, UIKit, Android NativeActivity (ADR 0027)
+- [x] Android host sample (NativeActivity + Gradle, `Samples/HelloWaspAndroid`); in CI the runtime tests run on the x86_64 emulator and the arm64 APK installs and starts
+- [x] macOS: Metal backend built and `HelloWaspCocoa` renders in CI (macos-15 runner)
+- [x] iOS: Metal device and Simulator builds of `HelloWaspUIKit` in CI
+- [x] Linux (Vulkan): OS source list, Xlib / Wayland surfaces, `HelloWaspX11`; built with GCC and Clang in CI
+- [x] No supported GPU (software Vulkan, which TheForge ignores) is a clean engine-creation error, not a crash
+- [ ] Render on an arm64 Android device (hosted emulators only have SwiftShader)
+- [ ] Run on an iOS device (the Simulator rejects TheForge v1.63's 2x MSAA default textures)
+- [ ] Render on a Linux GPU (CI has only Mesa's lavapipe)
 
 ## M2: Assets and serialization ✅
 - [x] Reflection-driven scene text format (`.wscene`, ADR 0011): hierarchy, behaviors, object references, C ABI, atomic files
@@ -54,6 +60,6 @@
 - [ ] Play-in-editor
 
 ## Ongoing
-- [ ] CI (Windows MSVC + MinGW, Linux GCC/Clang, macOS, Android NDK, iOS static), sanitizers
+- [x] CI (Windows MSVC + MinGW, Linux GCC/Clang, macOS, Android NDK + emulator, iOS), sanitizers (`.github/workflows/ci.yml`, ADR 0027)
 - [ ] Job system (TheForge threading), multithreaded scene update
 - [ ] Physics, audio and GUI systems backing the existing capabilities

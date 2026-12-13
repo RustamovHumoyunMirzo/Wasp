@@ -52,14 +52,17 @@ unless every copyright holder grants an additional permission. See
   ahead-of-time compiled (for example, Lua as an interpreter, or C# via AOT).
   Choosing a language (milestone M3) must account for this.
 - **Android**: plugins ship inside the APK's native library folder
-  (`lib/arm64-v8a/`). The host passes that folder as `pluginDirectory`.
+  (`lib/arm64-v8a/libWaspScript<Lang>.so`). The host passes that folder as
+  `pluginDirectory` (see `Samples/HelloWaspAndroid`).
 
 ## Rules
 
 - OS-specific code lives in `Engine/Source/Platform/` behind a small interface
   (`DynamicLibrary` is the pattern), and is selected with the `WASP_PLATFORM_*`
   macros, never with raw compiler macros elsewhere.
-- Shared library naming is uniform: `Wasp3D.*`, `WaspScript<Lang>.*` (no `lib` prefix).
+- Shared library naming: `Wasp3D.*`, `WaspScript<Lang>.*`, no `lib` prefix, except on
+  Android, where the package manager installs only `lib*.so` from an APK:
+  `libWasp3D.so`, `libWaspScript<Lang>.so` (`WASP_LIBRARY_PREFIX`, ADR 0027).
 - File paths crossing the API are UTF-8.
 - Every change must keep all five runtime targets buildable. Editor-only code
   must keep Windows, Linux, macOS and Android buildable and must stay out of iOS.
@@ -70,10 +73,18 @@ unless every copyright holder grants an additional permission. See
 
 ## Verification status
 
-| Target | Built in this repo so far |
+CI (`.github/workflows/ci.yml`, [ADR 0027](../Decisions/0027-ci-and-platform-hosts.md))
+builds every target below on each push, with warnings as errors. Hosted runners
+have no real GPU except the Macs; TheForge ignores software Vulkan devices
+(lavapipe, SwiftShader), so there the window hosts are checked to stop cleanly.
+
+| Target | Verified |
 |---|---|
-| Windows (MinGW, shared + static) | ✅ builds, tests pass |
-| Windows (MSVC 14.50, Debug + Release) | ✅ builds with the TheForge backend on D3D12 and on Vulkan; tests pass; `HelloWaspWindow` renders, presents and survives a simulated device loss (D3D12 debug layer and Vulkan validation layer: no errors) |
-| Android (NDK r27 clang, arm64-v8a + x86_64, Debug) | ✅ cross-built on Windows with 0 warnings: runtime, script plugin, tests and `HelloWasp`; arm64 also with the TheForge Vulkan backend (`android-arm64-theforge`, shaders compiled, assets staged). ⏳ not yet run on a device or emulator |
-| macOS, iOS | ⏳ Metal backend and presets written; not built yet (needs a Mac). FSL to Metal translation checked on Windows |
-| Linux | ⏳ presets exist; not built yet (needs CI or a host) |
+| Windows (MinGW, shared + static) | ✅ CI and locally: builds, tests pass |
+| Windows (MSVC, Debug + Release, D3D12 and Vulkan) | ✅ CI: builds, tests pass. Locally (with a GPU): `HelloWaspWindow` renders, presents and survives a simulated device loss, no debug/validation layer errors |
+| Linux x64 (GCC, Clang; shared, static, ASan + UBSan) | ✅ CI: builds, tests pass, `HelloWasp` runs |
+| Linux Vulkan (TheForge, `HelloWaspX11`) | ✅ CI: builds with GCC and Clang; on Xvfb the host stops cleanly (only lavapipe). ⏳ rendering on a Linux GPU not verified yet |
+| macOS (core and Metal) | ✅ CI (macos-15): builds, tests pass, `HelloWaspCocoa` renders 60 frames and survives a simulated device loss |
+| iOS (static core, Metal device and Simulator builds) | ✅ CI: builds. ⏳ not run: the Simulator's Metal rejects the 2x MSAA default textures TheForge v1.63 creates; needs a device |
+| Android arm64 (TheForge) | ✅ CI: cross-built; the Gradle APK installs and starts on an x86_64 emulator (API 34, arm64 translation) and stops cleanly (SwiftShader only). ⏳ rendering on a device not verified yet |
+| Android x86_64 (core) | ✅ CI: `WaspTests` and `HelloWasp` pass on the emulator |

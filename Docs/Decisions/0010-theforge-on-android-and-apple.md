@@ -1,6 +1,6 @@
 # 0010: TheForge on Android (Vulkan) and Apple (Metal)
 
-- Status: accepted (Android cross-built, not run; Apple not built yet)
+- Status: accepted (built in CI; macOS renders; Android and iOS rendering need devices, see ADR 0027)
 - Date: 2026-12-12
 
 ## Context

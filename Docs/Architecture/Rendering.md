@@ -9,7 +9,7 @@ creation (`WaspEngineDesc.renderBackend`):
 | Backend | Status | Use |
 |---|---|---|
 | `Null` | done | tests, servers, tools; runs the same scene extraction as GPU backends, never presents |
-| `TheForge` | **Windows: Direct3D 12 and Vulkan, done and tested (M1)**. Android arm64 (Vulkan): cross-built, not run yet. macOS / iOS (Metal): written, not built yet (needs a Mac). Linux (Vulkan): next | games, editor viewports |
+| `TheForge` | **Windows (Direct3D 12, Vulkan) and macOS (Metal): built and rendering (M1)**. Linux (Vulkan), Android arm64 (Vulkan), iOS (Metal): built in CI, rendering needs a real GPU to verify ([Platforms](Platforms.md#verification-status)) | games, editor viewports |
 
 TheForge v1.63 has no OpenGL, OpenGL ES or Direct3D 11 renderer, so Wasp has none
 ([ADR 0010](../Decisions/0010-theforge-on-android-and-apple.md)).
@@ -103,8 +103,14 @@ rebuilds the device when TheForge requests a GPU switch.
 - `IGraphics.h` contains Metal types, so TheForge's renderer, `TheForgeOSShim.cpp`
   and `TheForgeRenderBackend.cpp` compile as Objective-C++ with ARC
   (`wasp_theforge_source_properties` in `WaspTheForge.cmake`).
-- Shaders compile with `xcrun metal` at build time, so they need Xcode. The FSL to
-  Metal translation itself was checked on Windows.
+- Shaders compile with `xcrun metal` at build time, so they need Xcode. FSL calls
+  `xcrun -sdk iphoneos`; Simulator builds (`ios-simulator-metal`) put a generated
+  `xcrun` wrapper first on its PATH that switches to the Simulator SDK.
+- TheForge's C and C++ sources compile as Objective-C / Objective-C++ (as in its
+  Xcode project); apps link Metal, MetalKit, QuartzCore, CoreGraphics, CoreVideo,
+  IOKit and AppKit or UIKit through `Wasp::TheForge`.
+- The iOS Simulator cannot run the backend: TheForge v1.63 creates 2x MSAA default
+  textures at startup, which the Simulator's Metal device rejects.
 - TheForge's time functions live in its Apple app framework. The shim
   re-implements them.
 
@@ -226,15 +232,31 @@ WinPixEventRuntime unconditionally; both are proprietary. Wasp does not link the
 TheForge takes on machines without those runtimes. Effect: no NVIDIA driver
 version line in the log and no PIX capture markers. See `Docs/ThirdParty.md`.
 
-## Next (rest of M1)
+## Linux (Vulkan)
 
-1. Run Android on an arm64 device or emulator image: an Android host sample
-   (NativeActivity + Gradle packaging of `assets/` and the `.so` files).
-2. Build and run on a Mac (macOS and iOS presets), plus Cocoa / UIKit host samples.
-3. Linux (Vulkan; `WASP_SURFACE_XLIB` / `WAYLAND`): add TheForge's Linux OS sources
-   (`OS/Linux`, `UnixFileSystem.c`, …) and `steamdeck_gpu.data` (TheForge ships no
-   other Linux GPU database), and a surface branch in the backend. Needs a Linux
-   machine or CI to verify.
+- TheForge's Linux OS layer (`OS/Linux`, `UnixFileSystem.c`, cpu_features) as in
+  its SteamOS project. Xlib and Wayland surfaces are both compiled in; the host
+  picks one with `WASP_SURFACE_XLIB` (`Display*` + `Window`) or
+  `WASP_SURFACE_WAYLAND` (`wl_display*` + `wl_surface*`). Needs the X11 and Wayland
+  client headers (`libx11-dev`, `libwayland-dev`); `libvulkan` is loaded at runtime.
+- GPU rules: TheForge's desktop `gpu.data` (the Windows list).
+- Debug builds use the system's Khronos validation layer when installed
+  (`vulkan-validationlayers`); TheForge's prebuilt one does not load with every
+  distribution's loader, so it is not bundled.
+- FSL runs a copy of TheForge's bundled `glslangValidator` (checked in without the
+  executable bit).
+
+## No supported GPU
+
+TheForge ignores CPU/software Vulkan devices (Mesa's lavapipe, SwiftShader) and
+crashes when no adapter is left. The backend counts usable adapters with a
+throwaway `RendererContext` first; with none, engine creation fails with
+`WASP_ERROR_NOT_SUPPORTED` and "no supported GPU". CI relies on this on its
+GPU-less Linux and Android runners.
+
+## Next
+
+1. Render on real hardware: an arm64 Android device, an iOS device, a Linux GPU.
 
 ## Later
 

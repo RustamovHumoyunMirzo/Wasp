@@ -17,7 +17,9 @@ adb logcat -s HelloWasp Wasp                                                    
 ```
 
 - TheForge renders on Android for **arm64-v8a only**. The x86_64 emulator images
-  of API 30+ run arm64 apps through binary translation, which is how CI runs it.
+  of API 30+ run arm64 apps through binary translation, which is how CI starts it.
+  Hosted emulators only have software Vulkan (SwiftShader), which TheForge does not
+  use, so there the app logs "no supported GPU" and exits; it renders on devices.
 - The demo content is packaged as assets and copied to internal storage on start
   (the engine reads content through the file system). Script plugins are found in
   the app's native library folder (`useLegacyPackaging`, so they are extracted).
