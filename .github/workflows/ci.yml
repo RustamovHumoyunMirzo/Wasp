@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Wasp Authors
+
+# Continuous integration: every runtime target builds with warnings as errors,
+# and the tests run wherever the runner can run them (Docs/Guides/Building.md).
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CTEST_OUTPUT_ON_FAILURE: "1"
+
+jobs:
+  windows-msvc:
+    name: Windows MSVC (${{ matrix.api }})
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: D3D12
+            preset: windows-msvc
+          - api: Vulkan
+            preset: windows-msvc-vulkan
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: git submodule update --init --depth 1
+      - name: Configure
+        # The preset names the VS 2026 generator; the runner has VS 2022.
+        run: cmake --preset ${{ matrix.preset }} -G "Visual Studio 17 2022"
+      - name: Build Debug
+        run: cmake --build --preset ${{ matrix.preset }}-debug
+      - name: Build Release
+        run: cmake --build --preset ${{ matrix.preset }}-release
+      - name: Test Debug
+        # No GPU on hosted runners: the `gpu`-labelled window tests are skipped.
+        run: ctest --preset ${{ matrix.preset }}-debug -LE gpu
+      - name: Test Release
+        run: ctest --test-dir Build/${{ matrix.preset }} -C Release -LE gpu
+
+  windows-mingw:
+    name: Windows MinGW (shared + static)
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            git
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+      - name: Submodules
+        run: git submodule update --init --depth 1
+      - name: Build and test (shared)
+        run: |
+          cmake --preset ninja-debug
+          cmake --build --preset ninja-debug
+          ctest --preset ninja-debug
+          cd Build/ninja-debug/bin && ./HelloWasp.exe
+      - name: Build and test (static, as on iOS)
+        run: |
+          cmake -S . -B Build/static -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWASP_BUILD_SHARED=OFF
+          cmake --build Build/static
+          ctest --test-dir Build/static
+
+  linux:
+    name: Linux ${{ matrix.compiler }} ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+            variant: shared
+            args: ""
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+            variant: shared
+            args: ""
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+            variant: static
+            args: -DWASP_BUILD_SHARED=OFF
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+            variant: sanitizers
+            args: -DWASP_SANITIZERS=address,undefined
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Submodules
+        run: git submodule update --init --depth 1
+      - name: Configure
+        run: cmake --preset ninja-debug ${{ matrix.args }}
+      - name: Build
+        run: cmake --build --preset ninja-debug
+      - name: Test
+        run: |
+          ctest --preset ninja-debug
+          cd Build/ninja-debug/bin && ./HelloWasp
+
+  macos:
+    name: macOS (Apple Clang)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: brew install ninja
+      - name: Submodules
+        run: git submodule update --init --depth 1
+      - name: Build and test
+        run: |
+          cmake --preset ninja-debug
+          cmake --build --preset ninja-debug
+          ctest --preset ninja-debug
+          cd Build/ninja-debug/bin && ./HelloWasp
+
+  ios:
+    name: iOS (static, arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: git submodule update --init --depth 1
+      - name: Build
+        run: |
+          cmake --preset ios-xcode -DWASP_BUILD_TESTS=OFF
+          cmake --build Build/ios-xcode --config Debug -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+
+  android:
+    name: Android NDK (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [android-arm64-theforge, android-x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Submodules
+        run: git submodule update --init --depth 1
+      - name: Build
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}

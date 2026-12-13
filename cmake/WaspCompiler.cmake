@@ -24,6 +24,17 @@ else()
     endif()
 endif()
 
+# Sanitizers (GCC/Clang), e.g. -DWASP_SANITIZERS=address,undefined: CI runs the
+# tests this way on Linux. Applied to Wasp's own targets and their link step.
+set(WASP_SANITIZERS "" CACHE STRING "Comma-separated -fsanitize= list for Wasp targets (GCC/Clang), empty for none")
+if(WASP_SANITIZERS)
+    if(MSVC)
+        message(FATAL_ERROR "WASP_SANITIZERS is for GCC/Clang builds")
+    endif()
+    target_compile_options(wasp_compile_options INTERFACE -fsanitize=${WASP_SANITIZERS} -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    target_link_options(wasp_compile_options INTERFACE -fsanitize=${WASP_SANITIZERS})
+endif()
+
 # Engine code does not throw: errors travel as wasp::Result (Docs/Guides/CodingStandards.md).
 target_compile_definitions(wasp_compile_options INTERFACE
     $<$<CONFIG:Debug>:WASP_DEBUG=1>
