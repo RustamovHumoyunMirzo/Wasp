@@ -4,6 +4,7 @@
 #
 # ci-report.sh: after a failed step, prints the interesting lines of the
 # failed step's log (ci-logs/, written by ci-run.sh) as error annotations.
+cd "${GITHUB_WORKSPACE:-.}" || exit 0
 [ -f ci-logs/failed.txt ] || exit 0
 pattern='error|Error|ERROR|FAILED|Failed|fatal|undefined reference|undefined symbol|warning:|warning C|Assertion|Segmentation|Sanitizer|runtime error|not found|No such file|\*\*\*'
 while read -r line; do

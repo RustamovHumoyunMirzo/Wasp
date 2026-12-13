@@ -134,7 +134,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Packages
         # X11 and Wayland headers, Mesa's software Vulkan driver, a virtual display.
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libx11-dev libwayland-dev mesa-vulkan-drivers vulkan-validationlayers xvfb
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libx11-dev libwayland-dev mesa-vulkan-drivers vulkan-validationlayers xvfb gdb
       - run: git submodule update --init --depth 1
       - name: Build
         run: |
@@ -142,6 +142,12 @@ jobs:
           .github/scripts/ci-run.sh build cmake --build --preset linux-vulkan
       - name: Test (GPU tests on Xvfb + lavapipe)
         run: .github/scripts/ci-run.sh test xvfb-run -a -s "-screen 0 1280x720x24" ctest --preset linux-vulkan
+      - name: Backtrace of the window host
+        if: failure() && hashFiles('Build/linux-vulkan/bin/HelloWaspX11') != ''
+        working-directory: Build/linux-vulkan/bin
+        run: |
+          # Always reported (exit 1): this step only runs after a failure.
+          ../../../.github/scripts/ci-run.sh backtrace bash -c 'xvfb-run -a -s "-screen 0 1280x720x24" gdb -batch -ex run -ex "bt 30" --args ./HelloWaspX11 --frames 5; exit 1'
       - name: Report
         if: failure()
         run: .github/scripts/ci-report.sh
@@ -181,7 +187,9 @@ jobs:
         include:
           - { name: "core (static)", preset: ios-xcode, sdk: iphoneos }
           - { name: "Metal device build", preset: ios-xcode-metal, sdk: iphoneos }
-          - { name: "Metal Simulator run", preset: ios-simulator-metal, sdk: iphonesimulator }
+          # Build only: TheForge v1.63 creates 2x MSAA default textures, which the
+          # Simulator's Metal device rejects. HelloWaspUIKit runs on devices.
+          - { name: "Metal Simulator build", preset: ios-simulator-metal, sdk: iphonesimulator }
     steps:
       - uses: actions/checkout@v5
       - run: git submodule update --init --depth 1
@@ -191,11 +199,6 @@ jobs:
           [ "${{ matrix.sdk }}" = iphonesimulator ] && signing="CODE_SIGN_IDENTITY=-"
           .github/scripts/ci-run.sh configure cmake --preset ${{ matrix.preset }}
           .github/scripts/ci-run.sh build cmake --build Build/${{ matrix.preset }} --config Debug -- -sdk ${{ matrix.sdk }} $signing
-      - name: Run in the Simulator
-        if: matrix.sdk == 'iphonesimulator'
-        run: |
-          app=$(find Build/${{ matrix.preset }}/bin -name HelloWaspUIKit.app -type d | head -1)
-          .github/scripts/ci-run.sh simulator .github/scripts/ios-simulator-run.sh "$app" org.wasp.HelloWaspUIKit 120
       - name: Report
         if: failure()
         run: .github/scripts/ci-report.sh

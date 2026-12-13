@@ -8,11 +8,13 @@
 set -o pipefail
 name="$1"
 shift
-mkdir -p ci-logs
-echo "+ $*" | tee "ci-logs/$name.log"
-"$@" 2>&1 | tee -a "ci-logs/$name.log"
+# Logs live at the workspace root, whatever the step's working directory.
+logs="${GITHUB_WORKSPACE:-$PWD}/ci-logs"
+mkdir -p "$logs"
+echo "+ $*" | tee "$logs/$name.log"
+"$@" 2>&1 | tee -a "$logs/$name.log"
 status=${PIPESTATUS[0]}
 if [ "$status" -ne 0 ]; then
-    echo "$name: exit code $status" >> ci-logs/failed.txt
+    echo "$name: exit code $status" >> "$logs/failed.txt"
 fi
 exit "$status"
