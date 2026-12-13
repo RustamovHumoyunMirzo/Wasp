@@ -25,7 +25,7 @@ wasp_add_test(WaspTests SOURCES
 wasp_add_game_module(WaspGameTest SOURCES GameModule/TestGameModule.cpp)
 if(WASP_BUILD_SHARED)
     add_dependencies(WaspTests WaspGameTest)
-    target_compile_definitions(WaspTests PRIVATE WASP_TEST_MODULE_EXTENSION="${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    target_compile_definitions(WaspTests PRIVATE WASP_TEST_MODULE_EXTENSION="${CMAKE_SHARED_LIBRARY_SUFFIX}" WASP_TEST_MODULE_PREFIX="${WASP_LIBRARY_PREFIX}")
 else()
     target_link_libraries(WaspTests PRIVATE WaspGameTest)
 endif()

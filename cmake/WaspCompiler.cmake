@@ -31,8 +31,11 @@ if(WASP_SANITIZERS)
     if(MSVC)
         message(FATAL_ERROR "WASP_SANITIZERS is for GCC/Clang builds")
     endif()
-    target_compile_options(wasp_compile_options INTERFACE -fsanitize=${WASP_SANITIZERS} -fno-omit-frame-pointer -fno-sanitize-recover=all)
-    target_link_options(wasp_compile_options INTERFACE -fsanitize=${WASP_SANITIZERS})
+    # vptr checks need the C++ sanitizer runtime in every linked program, which
+    # the C samples do not link.
+    target_compile_options(wasp_compile_options INTERFACE -fsanitize=${WASP_SANITIZERS} -fno-sanitize=vptr
+        -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    target_link_options(wasp_compile_options INTERFACE -fsanitize=${WASP_SANITIZERS} -fno-sanitize=vptr)
 endif()
 
 # Engine code does not throw: errors travel as wasp::Result (Docs/Guides/CodingStandards.md).

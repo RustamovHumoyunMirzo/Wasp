@@ -35,6 +35,14 @@ if(IOS OR ANDROID)
     set(WASP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 endif()
 
+# Shared library names: Wasp3D.dll / .so / .dylib and WaspScript<Lang>.*, except
+# on Android, which installs only lib*.so files from an APK (libWasp3D.so).
+if(ANDROID)
+    set(WASP_LIBRARY_PREFIX "lib")
+else()
+    set(WASP_LIBRARY_PREFIX "")
+endif()
+
 set(WASP_THEFORGE_DIR "${CMAKE_SOURCE_DIR}/ThirdParty/TheForge" CACHE PATH "Path to the TheForge checkout")
 
 set(CMAKE_CXX_STANDARD 20)

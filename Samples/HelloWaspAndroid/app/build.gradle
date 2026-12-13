@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// HelloWaspAndroid: a NativeActivity app. The native part is the whole Wasp
+// tree (repository root CMakeLists.txt) with the TheForge Vulkan backend; the
+// app's library is Samples/HelloWaspAndroid/native. TheForge renders on arm64
+// only (Docs/Architecture/Platforms.md).
+plugins {
+    id 'com.android.application'
+}
+
+def waspRoot = file('../../..')
+// TheForge's data (compiled shaders, GPU config, PathStatement.txt), written by
+// the CMake build, and the demo content: both packaged as assets.
+def forgeAssets = layout.buildDirectory.dir('generated/wasp/forge').get().asFile
+def contentAssets = layout.buildDirectory.dir('generated/wasp/content').get().asFile
+
+android {
+    namespace 'org.wasp.hellowasp'
+    compileSdk 35
+    ndkVersion '27.0.12077973'
+
+    defaultConfig {
+        applicationId 'org.wasp.hellowasp'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DWASP_WITH_THEFORGE=ON', '-DWASP_BUILD_TESTS=OFF', '-DWASP_BUILD_TOOLS=OFF',
+                          '-DANDROID_PLATFORM=android-29', "-DWASP_ANDROID_ASSETS_DIR=${forgeAssets}"
+                // The app library pulls in libWasp3D.so; the Lua plugin is loaded at runtime.
+                targets 'HelloWaspAndroid', 'WaspScriptLua'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "${waspRoot}/CMakeLists.txt"
+            version '3.31.6'
+        }
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs += [forgeAssets, contentAssets]
+        }
+    }
+
+    // Native libraries are extracted to the app's library folder, where the
+    // engine looks for script plugins (libWaspScript*.so).
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+}
+
+// Samples/Common/Content -> assets/Content, plus Content.list (every file,
+// one per line) so the host can extract it: the AAssetManager cannot list folders.
+def stageContent = tasks.register('stageWaspContent') {
+    def source = new File(waspRoot, 'Samples/Common/Content')
+    inputs.dir source
+    outputs.dir contentAssets
+    doLast {
+        project.delete(contentAssets)
+        project.copy {
+            from source
+            into new File(contentAssets, 'Content')
+        }
+        def files = []
+        project.fileTree(source).visit { if (!it.directory) files << ('Content/' + it.relativePath.pathString) }
+        new File(contentAssets, 'Content.list').text = files.sort().join('\n') + '\n'
+    }
+}
+
+// Assets are merged after the native build has written TheForge's data.
+tasks.configureEach { task ->
+    def match = task.name =~ /^merge(\w+)Assets$/
+    if (match.matches()) {
+        task.dependsOn stageContent
+        task.dependsOn "externalNativeBuild${match.group(1)}"
+    }
+}

@@ -34,6 +34,13 @@ void DemoSceneUpdate(DemoScene* demo, float deltaSeconds);
 int DemoSceneFrame(DemoScene* demo, float deltaSeconds);
 void DemoPrintStats(WaspEngine* engine, long frames, long presented);
 
+/* printf to stdout (or stderr), or to logcat on Android. */
+void DemoLog(int isError, const char* format, ...)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 2, 3)))
+#endif
+    ;
+
 /* Parses "--frames N" (0 when absent: run until the window closes). */
 long DemoParseFrames(int argc, char** argv);
 

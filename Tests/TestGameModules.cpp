@@ -21,7 +21,7 @@ std::unique_ptr<Engine> MakeEngineWithTestModule() {
 #if defined(WASP_STATIC)
     config.staticGameModules.push_back(WaspGameModule_TestGame());
 #else
-    config.gameModules.push_back(std::string("WaspGameTest") + WASP_TEST_MODULE_EXTENSION);
+    config.gameModules.push_back(std::string(WASP_TEST_MODULE_PREFIX "WaspGameTest") + WASP_TEST_MODULE_EXTENSION);
 #endif
     std::unique_ptr<Engine> engine;
     if (!Engine::Create(config, engine)) return nullptr;

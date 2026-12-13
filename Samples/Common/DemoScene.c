@@ -5,9 +5,26 @@
 #include <wasp/wasp_script.h>
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__ANDROID__)
+#    include <android/log.h>
+#endif
+
+void DemoLog(int isError, const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+#if defined(__ANDROID__) /* no console: logcat, tag "HelloWasp" */
+    __android_log_vprint(isError ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, "HelloWasp", format, args);
+#else
+    vfprintf(isError ? stderr : stdout, format, args);
+    fflush(isError ? stderr : stdout);
+#endif
+    va_end(args);
+}
 
 #if defined(WASP_STATIC_PLUGINS)
 /* Static builds (iOS) link the Lua plugin; the host registers it. */
@@ -24,7 +41,7 @@ static void SetVec(WaspScene* scene, WaspObjectId object, const char* field, Was
     value.as.vec[1] = y;
     value.as.vec[2] = z;
     value.as.vec[3] = w;
-    if (wasp_object_set(scene, object, field, &value) != WASP_OK) fprintf(stderr, "set %s: %s\n", field, wasp_last_error());
+    if (wasp_object_set(scene, object, field, &value) != WASP_OK) DemoLog(1, "set %s: %s\n", field, wasp_last_error());
 }
 
 static void SetString(WaspScene* scene, WaspObjectId object, const char* field, const char* text) {
@@ -34,14 +51,14 @@ static void SetString(WaspScene* scene, WaspObjectId object, const char* field, 
     value.type = WASP_VALUE_STRING;
     value.as.string.data = text;
     value.as.string.length = strlen(text);
-    if (wasp_object_set(scene, object, field, &value) != WASP_OK) fprintf(stderr, "set %s: %s\n", field, wasp_last_error());
+    if (wasp_object_set(scene, object, field, &value) != WASP_OK) DemoLog(1, "set %s: %s\n", field, wasp_last_error());
 }
 
 static WaspObjectId AddMesh(WaspScene* scene, const char* name, const char* mesh, WaspObjectId parent, float x, float y,
                             float z, float r, float g, float b) {
     WaspObjectId object = WASP_NULL_OBJECT;
     if (wasp_object_create(scene, "MeshObject", name, parent, &object) != WASP_OK) {
-        fprintf(stderr, "create %s: %s\n", name, wasp_last_error());
+        DemoLog(1, "create %s: %s\n", name, wasp_last_error());
         return WASP_NULL_OBJECT;
     }
     SetString(scene, object, "mesh", mesh);
@@ -62,10 +79,10 @@ int DemoSceneCreate(WaspEngine* engine, const char* contentDir, DemoScene* out) 
     out->engine = engine;
 #if defined(WASP_STATIC_PLUGINS)
     if (wasp_script_register_language(engine, wasp_script_plugin_entry_Lua(WASP_API_VERSION)) != WASP_OK)
-        fprintf(stderr, "Lua: %s\n", wasp_last_error());
+        DemoLog(1, "Lua: %s\n", wasp_last_error());
 #endif
     if (wasp_scene_create(engine, "Main", &scene) != WASP_OK) {
-        fprintf(stderr, "scene: %s\n", wasp_last_error());
+        DemoLog(1, "scene: %s\n", wasp_last_error());
         return 1;
     }
     out->scene = scene;
@@ -89,7 +106,7 @@ int DemoSceneCreate(WaspEngine* engine, const char* contentDir, DemoScene* out) 
     /* Assets come from the content directory. */
     if (wasp_resources_set_content_directory(engine, contentDir) != WASP_OK ||
         wasp_resources_mesh_info(engine, "Meshes/pyramid.obj", NULL, NULL) != WASP_OK) {
-        fprintf(stderr, "content not found in '%s': %s\n", contentDir, wasp_last_error());
+        DemoLog(1, "content not found in '%s': %s\n", contentDir, wasp_last_error());
         return 1;
     }
     out->pyramid = AddMesh(scene, "Pyramid", "Meshes/pyramid.obj", WASP_NULL_OBJECT, 0.f, -0.5f, 1.8f, 1.f, 1.f, 1.f);
@@ -101,14 +118,14 @@ int DemoSceneCreate(WaspEngine* engine, const char* contentDir, DemoScene* out) 
     snprintf(script, sizeof(script), "%s/Scripts/Bobber.lua", contentDir);
     if (wasp_script_load_file(engine, script) != WASP_OK ||
         wasp_object_add_behavior(scene, out->pyramid, wasp_behavior_find(engine, "Bobber")) != WASP_OK)
-        fprintf(stderr, "Lua script not running: %s\n", wasp_last_error());
+        DemoLog(1, "Lua script not running: %s\n", wasp_last_error());
     /* PBR materials: CubeB is metal; a translucent glass ball sits in front. */
     SetString(scene, out->cubeB, "material", "Materials/metal.wmat");
     out->glass = AddMesh(scene, "Glass", "builtin:sphere", WASP_NULL_OBJECT, 1.1f, 0.f, 1.6f, 1.f, 1.f, 1.f);
     SetString(scene, out->glass, "material", "Materials/glass.wmat");
     /* A glTF 2.0 file placed as a prefab (embedded PNG texture, flat-shaded). */
     if (wasp_prefab_instantiate(scene, "Meshes/gem.gltf", WASP_NULL_OBJECT, &out->gem) != WASP_OK) {
-        fprintf(stderr, "gem prefab: %s\n", wasp_last_error());
+        DemoLog(1, "gem prefab: %s\n", wasp_last_error());
         out->gem = WASP_NULL_OBJECT;
     }
     SetVec(scene, out->gem, "position", WASP_VALUE_VEC3, -1.8f, 1.25f, 0.f, 0.f);
@@ -134,9 +151,8 @@ void DemoPrintStats(WaspEngine* engine, long frames, long presented) {
     WaspRenderStats stats;
     memset(&stats, 0, sizeof(stats));
     wasp_engine_render_stats(engine, &stats);
-    printf("frames: %ld, presented: %ld, last frame: %u camera(s), %u mesh(es), %u draw call(s), device resets: %u\n",
-           frames, presented, stats.cameras, stats.visibleMeshes, stats.drawCalls, stats.deviceResets);
-    fflush(stdout);
+    DemoLog(0, "frames: %ld, presented: %ld, last frame: %u camera(s), %u mesh(es), %u draw call(s), device resets: %u\n",
+            frames, presented, stats.cameras, stats.visibleMeshes, stats.drawCalls, stats.deviceResets);
 }
 
 long DemoParseFrames(int argc, char** argv) {

@@ -166,7 +166,7 @@ endif()
 
 set_target_properties(Wasp3D PROPERTIES
     OUTPUT_NAME "Wasp3D"
-    PREFIX ""            # Wasp3D.dll / .so / .dylib (static: Wasp3D.lib / Wasp3D.a)
+    PREFIX "${WASP_LIBRARY_PREFIX}" # Wasp3D.dll / .so / .dylib (static: Wasp3D.lib / Wasp3D.a); Android: libWasp3D.so
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}
     FOLDER "Engine")

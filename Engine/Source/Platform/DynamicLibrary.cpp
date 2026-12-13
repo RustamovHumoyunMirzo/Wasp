@@ -71,7 +71,11 @@ std::string DynamicLibrary::LastError() { return "Win32 error " + std::to_string
 
 bool DynamicLibrary::Open(const std::string& utf8Path) {
     Close();
-    m_handle = ::dlopen(utf8Path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    // Plugins and game modules are files: a bare file name means the current
+    // directory (dlopen would search the system library path instead; Windows'
+    // LoadLibrary finds it next to the program or in the current directory).
+    const std::string path = utf8Path.find('/') == std::string::npos ? "./" + utf8Path : utf8Path;
+    m_handle = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     return m_handle != nullptr;
 }
 

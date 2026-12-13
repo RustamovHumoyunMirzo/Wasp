@@ -79,7 +79,11 @@ Result ScriptHost::LoadPlugins(std::string_view directory) {
         if (!entry.is_regular_file(ec)) continue;
         const fs::path& p = entry.path();
         const std::u8string stem = p.stem().u8string();
+#if defined(WASP_PLATFORM_ANDROID)
+        const std::u8string prefix = u8"libWaspScript"; // Android installs only lib*.so from an APK
+#else
         const std::u8string prefix = u8"WaspScript";
+#endif
         if (p.extension().string() != DynamicLibrary::Extension() || stem.rfind(prefix, 0) != 0) continue;
         const std::u8string utf8 = p.u8string();
         (void)LoadPlugin(std::string(utf8.begin(), utf8.end())); // failures are logged, others still load

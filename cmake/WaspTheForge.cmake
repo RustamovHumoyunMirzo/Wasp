@@ -217,8 +217,15 @@ endif()
 
 add_library(wasp_theforge STATIC ${WASP_THEFORGE_SOURCES})
 if(WASP_THEFORGE_PLATFORM STREQUAL "APPLE")
-    # Includes TheForge headers that hold Metal types.
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/Engine/Source/Render/TheForge/TheForgeOSShim.cpp" PROPERTIES LANGUAGE OBJCXX)
+    # TheForge's headers hold Metal (Objective-C) types: its Xcode project
+    # compiles every C++ file as Objective-C++ and every C file as Objective-C.
+    foreach(_src ${WASP_THEFORGE_SOURCES})
+        if(_src MATCHES "\\.cpp$")
+            set_source_files_properties("${_src}" PROPERTIES LANGUAGE OBJCXX)
+        elseif(_src MATCHES "\\.c$")
+            set_source_files_properties("${_src}" PROPERTIES LANGUAGE OBJC)
+        endif()
+    endforeach()
 endif()
 add_library(Wasp::TheForge ALIAS wasp_theforge)
 set_target_properties(wasp_theforge PROPERTIES OUTPUT_NAME "TheForge" FOLDER "ThirdParty")
@@ -279,6 +286,9 @@ if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
 endif()
 
 if(WASP_THEFORGE_PLATFORM STREQUAL "LINUX")
+    # Config.h uses static_assert in C; with GCC that is <assert.h>'s macro
+    # (TheForge's own Linux projects build with clang, where it is built in).
+    target_compile_options(wasp_theforge PRIVATE $<$<AND:$<COMPILE_LANGUAGE:C>,$<C_COMPILER_ID:GNU>>:-include assert.h>)
     target_include_directories(wasp_theforge SYSTEM PUBLIC ${X11_INCLUDE_DIR} "${WASP_WAYLAND_INCLUDE_DIR}")
     find_package(Threads REQUIRED)
     target_link_libraries(wasp_theforge PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
@@ -352,7 +362,13 @@ endif()
 # reads them through the AAssetManager; PathStatement.txt maps its directories).
 # gpu.data / gpu.cfg sit in <data dir>/GPUConfig on Android (PathStatement.Android.txt).
 if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
-    set(WASP_THEFORGE_DATA_DIR "${CMAKE_BINARY_DIR}/assets")
+    # An app build (Samples/HelloWaspAndroid's Gradle project) passes its own
+    # asset folder with -DWASP_ANDROID_ASSETS_DIR.
+    if(WASP_ANDROID_ASSETS_DIR)
+        set(WASP_THEFORGE_DATA_DIR "${WASP_ANDROID_ASSETS_DIR}")
+    else()
+        set(WASP_THEFORGE_DATA_DIR "${CMAKE_BINARY_DIR}/assets")
+    endif()
     set(WASP_THEFORGE_GPU_CONFIG_DIR "${WASP_THEFORGE_DATA_DIR}/GPUConfig")
 else()
     set(WASP_THEFORGE_DATA_DIR "${WASP_RUNTIME_DIR}")
@@ -418,7 +434,12 @@ eval exec /usr/bin/xcrun $args
     file(CHMOD "${_wasp_xcrun_dir}/xcrun" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     set(_wasp_fsl_env "PATH=${_wasp_xcrun_dir}:$ENV{PATH}")
 elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-    set(_wasp_fsl_env "FSL_COMPILER_LINUX_VK=${TF}/Graphics/ThirdParty/OpenSource/VulkanSDK/bin/Linux")
+    # TheForge's bundled glslangValidator is checked in without the executable
+    # bit: run a copy that has it.
+    set(_wasp_glslang_dir "${CMAKE_BINARY_DIR}/TheForge/glslang")
+    file(COPY "${TF}/Graphics/ThirdParty/OpenSource/VulkanSDK/bin/Linux/glslangValidator" DESTINATION "${_wasp_glslang_dir}"
+         FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    set(_wasp_fsl_env "FSL_COMPILER_LINUX_VK=${_wasp_glslang_dir}")
 elseif(CMAKE_HOST_APPLE AND WASP_THEFORGE_API STREQUAL "VULKAN")
     message(WARNING "TheForge bundles no glslangValidator for macOS hosts: set FSL_COMPILER_VK to a folder with glslangValidator.exe (or build Vulkan shaders on Windows/Linux).")
 endif()

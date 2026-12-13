@@ -18,12 +18,14 @@ namespace {
 std::atomic<unsigned> g_resetRequest{0};
 }
 
+#if defined(_WINDOWS) || defined(__ANDROID__) // TheForge declares requestReset only there
 // The renderer calls this, for example from queuePresent when the device is lost.
 void requestReset(const ResetDesc* pResetDesc) {
     if (!pResetDesc) return;
     LOGF(eWARNING, "renderer requested a reset (type 0x%x)", unsigned(pResetDesc->mType));
     g_resetRequest.fetch_or(unsigned(pResetDesc->mType));
 }
+#endif
 
 unsigned waspTakeForgeResetRequest() { return g_resetRequest.exchange(0); }
 
