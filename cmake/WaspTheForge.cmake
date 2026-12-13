@@ -344,10 +344,9 @@ elseif(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
     list(APPEND WASP_THEFORGE_RUNTIME_FILES "${_wasp_tf_bin}/VulkanSDK/bin/Android/libVkLayer_khronos_validation.so")
     set(_wasp_gpu_data "${TF}/OS/Android/android_gpu.data")
 elseif(WASP_THEFORGE_PLATFORM STREQUAL "LINUX")
-    # The Khronos validation layer (debug builds), as on Windows.
-    list(APPEND WASP_THEFORGE_RUNTIME_FILES
-        "${_wasp_tf_bin}/VulkanSDK/bin/Linux/libVkLayer_khronos_validation.so"
-        "${_wasp_tf_bin}/VulkanSDK/bin/Linux/VkLayer_khronos_validation.json")
+    # No bundled validation layer: TheForge's prebuilt one does not load with every
+    # distribution's Vulkan loader. Debug builds use the system's layer when it is
+    # installed (e.g. Debian/Ubuntu's vulkan-validationlayers); TheForge skips it otherwise.
     set(_wasp_gpu_data "${TF}/OS/Windows/pc_gpu.data") # desktop GPUs, the same list as Windows
 else()
     set(_wasp_gpu_data "${TF}/OS/Darwin/apple_gpu.data")

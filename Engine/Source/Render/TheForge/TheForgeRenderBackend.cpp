@@ -275,9 +275,10 @@ bool AcquireForge(const char* appName) {
 #if !defined(WASP_PLATFORM_ANDROID)
     // Everything TheForge loads lives next to the Wasp3D binary (see WaspTheForge.cmake).
     const std::string dir = DynamicLibrary::ThisModuleDirectory();
-#if defined(WASP_THEFORGE_API_VULKAN)
+#if defined(WASP_THEFORGE_API_VULKAN) && !defined(WASP_PLATFORM_LINUX)
     // TheForge enables the Khronos validation layer in debug builds; the build
     // copies it next to the binaries. (TheForge's app framework does the same.)
+    // Linux uses the system's layer, so the loader's own search path stays.
     SetEnvironmentIfUnset("VK_LAYER_PATH", dir);
 #endif
     // Every directory TheForge may open (gpu.data is read from RD_OTHER_FILES)
