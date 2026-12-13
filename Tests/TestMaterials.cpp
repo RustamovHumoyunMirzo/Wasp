@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 //
 // PBR material files (.wmat), KTX2 textures, mesh tangents.
+#include "BasisTestData.h"
 #include "TestHelpers.h"
 
 #include <cmath>
@@ -100,12 +101,15 @@ WASP_TEST(MaterialPbrFileKeys) {
                                "occlusionTexture \"ao.png\"\nocclusionStrength 0.25\n"
                                "emissive 2 1 0\nemissiveTexture \"e.png\"\n"
                                "alphaMode mask\nalphaCutoff 0.3\ndoubleSided true\n"
-                               "filter nearest\nmipFilter nearest\nwrapU clamp\nwrapV mirror\n");
+                               "filter nearest\nmipFilter nearest\nwrapU clamp\nwrapV mirror\n"
+                               "baseTextureTransform 0.5 0.25 2 3 90\nnormalTextureUvSet 1\n");
     content.Write("wrap.wmat", "wasp-material 1\nwrap clamp\nalphaMode blend\n");
     content.Write("badmode.wmat", "wasp-material 1\nalphaMode glass\n");
     content.Write("badwrap.wmat", "wasp-material 1\n\nwrap sideways\n");
     content.Write("badbool.wmat", "wasp-material 1\ndoubleSided maybe\n");
     content.Write("badrange.wmat", "wasp-material 1\nroughness 2\n");
+    content.Write("baduvset.wmat", "wasp-material 1\nnormalTextureUvSet 2\n");
+    content.Write("badtransform.wmat", "wasp-material 1\nbaseTextureTransform 1 2 3\n");
 
     auto engine = MakeTestEngine();
     WASP_REQUIRE(engine);
@@ -125,6 +129,9 @@ WASP_TEST(MaterialPbrFileKeys) {
     WASP_CHECK(m->sampler.magFilter == TextureFilter::Nearest && m->sampler.minFilter == TextureFilter::Nearest &&
                m->sampler.mipFilter == TextureFilter::Nearest);
     WASP_CHECK(m->sampler.wrapU == TextureWrap::Clamp && m->sampler.wrapV == TextureWrap::Mirror);
+    WASP_CHECK(m->baseTransform.offset[0] == 0.5f && m->baseTransform.offset[1] == 0.25f && m->baseTransform.scale[0] == 2.f &&
+               m->baseTransform.scale[1] == 3.f && Near(m->baseTransform.rotation, 1.5707963f) && m->baseTransform.uvSet == 0);
+    WASP_CHECK(m->normalTransform.uvSet == 1 && m->normalTransform.scale[0] == 1.f && m->emissiveTransform == TextureTransform{});
 
     WASP_REQUIRE(resources.Load("wrap.wmat", wrap).IsOk());
     m = resources.Get(wrap);
@@ -135,7 +142,7 @@ WASP_TEST(MaterialPbrFileKeys) {
     m = resources.Get(def);
     WASP_CHECK(m->metallic == 0.f && m->roughness == 0.5f && m->alphaMode == AlphaMode::Opaque && !m->doubleSided);
 
-    for (const char* bad : {"badmode.wmat", "badwrap.wmat", "badbool.wmat", "badrange.wmat"}) {
+    for (const char* bad : {"badmode.wmat", "badwrap.wmat", "badbool.wmat", "badrange.wmat", "baduvset.wmat", "badtransform.wmat"}) {
         MaterialHandle h;
         const Result r = resources.Load(bad, h);
         WASP_CHECK(r.Code() == ErrorCode::InvalidArgument);
@@ -155,9 +162,18 @@ WASP_TEST(Ktx2Textures) {
     content.Write("zstd.ktx2", Ktx2(30, 4, 2, 1, 2, {{ZstdStored(bgr), bgr.size()}}));
     // levelCount 0 ("generate mips"), R8 in an RLE zstd block.
     content.Write("rle.ktx2", Ktx2(9, 4, 4, 0, 2, {{ZstdRle(0x7F, 16), 16}}));
+    // Block formats (ADR 0024): one 4x4 block each.
+    const std::string bc1Red("\x00\xF8\x00\xF8\x00\x00\x00\x00", 8);     // color0 = color1 = red, all index 0
+    const std::string bc4("\xC8\xC8\x00\x00\x00\x00\x00\x00", 8);        // endpoints 200, all index 0
+    const std::string astcRed("\xFC\xFD\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x00\x00\x00\x00\xFF\xFF", 16); // LDR void extent: red
+    content.Write("bc1.ktx2", Ktx2(132, 4, 4, 1, 0, {{bc1Red, 0}}));
+    content.Write("bc1small.ktx2", Ktx2(131, 2, 2, 1, 0, {{bc1Red, 0}})); // not a multiple of 4: always decoded
+    content.Write("bc4.ktx2", Ktx2(139, 4, 4, 1, 0, {{bc4, 0}}));
+    content.Write("astc.ktx2", Ktx2(157, 4, 4, 1, 0, {{astcRed, 0}}));
+    content.Write("etc2.ktx2", Ktx2(147, 4, 4, 1, 0, {{std::string(8, '\0'), 0}}));
     // Errors.
     content.Write("basis.ktx2", Ktx2(0, 4, 4, 1, 1, {}));
-    content.Write("bc7.ktx2", Ktx2(145, 4, 4, 1, 0, {{std::string(16, 'x'), 0}}));
+    content.Write("bc6.ktx2", Ktx2(143, 4, 4, 1, 0, {{std::string(16, 'x'), 0}}));
     content.Write("short.ktx2", Ktx2(37, 2, 2, 1, 0, {{std::string(15, 'x'), 0}}));
     content.Write("levels.ktx2", Ktx2(37, 2, 2, 3, 0, {}));
     std::string corrupt = ZstdStored(bgr);
@@ -189,16 +205,82 @@ WASP_TEST(Ktx2Textures) {
     t = resources.Get(h);
     WASP_CHECK(t->mips.size() == 3 && t->mips[0][0] == 0x7F && t->mips[0][1] == 0 && t->mips[0][3] == 255);
 
+    // Block formats the GPU cannot read (the Null renderer reads RGBA8 only) are decoded.
+    auto red = [](const TextureAsset* tex) { return tex->mips[0][0] == 255 && tex->mips[0][1] == 0 && tex->mips[0][2] == 0 && tex->mips[0][3] == 255; };
+    WASP_REQUIRE(resources.Load("bc1.ktx2", h).IsOk());
+    t = resources.Get(h);
+    WASP_CHECK(t->format == TextureFormat::RGBA8 && t->srgb && t->mips.size() == 3 && red(t));
+    WASP_REQUIRE(resources.Load("bc4.ktx2", h).IsOk());
+    t = resources.Get(h);
+    WASP_CHECK(t->format == TextureFormat::RGBA8 && !t->srgb && t->mips[0][0] == 200 && t->mips[0][1] == 0 && t->mips[0][3] == 255);
+    WASP_REQUIRE(resources.Load("astc.ktx2", h).IsOk());
+    WASP_CHECK(resources.Get(h)->format == TextureFormat::RGBA8 && red(resources.Get(h)));
+    // A GPU that reads BC1 gets the blocks as stored, unless the size is not a multiple of 4.
+    resources.SetGpuTextureFormats(TextureFormatBit(TextureFormat::BC1));
+    WASP_REQUIRE(resources.Reload("bc1.ktx2").IsOk());
+    t = resources.Get(h = resources.Request<TextureAsset>("bc1.ktx2"));
+    WASP_CHECK(t->format == TextureFormat::BC1 && t->mips.size() == 1 && t->mips[0] == std::vector<u8>(bc1Red.begin(), bc1Red.end()));
+    WASP_REQUIRE(resources.Load("bc1small.ktx2", h).IsOk());
+    t = resources.Get(h);
+    WASP_CHECK(t->format == TextureFormat::RGBA8 && t->width == 2 && t->mips.size() == 2 && red(t));
+    WASP_CHECK(TextureLevelSize(TextureFormat::BC1, 5, 3) == 16 && TextureLevelSize(TextureFormat::BC7, 4, 4) == 16 &&
+               TextureLevelSize(TextureFormat::RGBA8, 3, 2) == 24);
+
     struct Bad {
         const char* path;
         const char* message;
     };
-    for (const Bad& bad : {Bad{"basis.ktx2", "Basis Universal"}, Bad{"bc7.ktx2", "BC block-compressed"}, Bad{"short.ktx2", "wrong size"},
+    for (const Bad& bad : {Bad{"basis.ktx2", "Basis Universal"}, Bad{"bc6.ktx2", "BC block-compressed"}, Bad{"etc2.ktx2", "ETC2"},
+                           Bad{"short.ktx2", "wrong size"},
                            Bad{"levels.ktx2", "more mip levels"}, Bad{"corrupt.ktx2", "zstd"}, Bad{"cut.ktx2", "past the end"}}) {
         const Result r = resources.Load(bad.path, h);
         WASP_CHECK(r.Code() == ErrorCode::InvalidArgument);
         WASP_CHECK(std::string(r.Message()).find(bad.message) != std::string::npos);
     }
+}
+
+// Basis Universal (ADR 0024): transcoded to the best format the GPU samples,
+// RGBA8 when it samples no block format; kept encoded when cooking.
+WASP_TEST(BasisTextures) {
+    ContentDir content;
+    content.Write("etc1s.ktx2", test::kRedEtc1s);
+    content.Write("uastc.ktx2", test::kRedUastc);
+    std::string broken = test::kRedUastc;
+    broken.resize(broken.size() - 8);
+    content.Write("broken.ktx2", broken);
+
+    auto engine = MakeTestEngine();
+    WASP_REQUIRE(engine);
+    ResourceManager& resources = engine->Resources();
+    resources.SetContentDirectory(content.root.string());
+    resources.SetAsyncLoading(false);
+
+    auto reddish = [](const u8* p) { return p[0] > 240 && p[1] < 16 && p[2] < 16 && p[3] == 255; };
+    for (const char* path : {"etc1s.ktx2", "uastc.ktx2"}) {
+        TextureHandle h;
+        WASP_REQUIRE(resources.Load(path, h).IsOk());
+        const TextureAsset* t = resources.Get(h);
+        WASP_CHECK(t->format == TextureFormat::RGBA8 && t->width == 8 && t->height == 8 && t->mips.size() == 4);
+        WASP_CHECK(reddish(t->mips[0].data()) && reddish(t->mips[3].data()));
+    }
+    // Best target first: BC7 over ETC2; ETC2 when that is all there is.
+    resources.SetGpuTextureFormats(TextureFormatBit(TextureFormat::BC7) | TextureFormatBit(TextureFormat::ETC2_RGB));
+    WASP_REQUIRE(resources.Reload("uastc.ktx2").IsOk());
+    const TextureAsset* t = resources.Get(resources.Request<TextureAsset>("uastc.ktx2"));
+    WASP_CHECK(t->format == TextureFormat::BC7 && t->mips.size() == 1 && t->mips[0].size() == 4 * 16);
+    resources.SetGpuTextureFormats(TextureFormatBit(TextureFormat::ETC2_RGB));
+    WASP_REQUIRE(resources.Reload("etc1s.ktx2").IsOk());
+    t = resources.Get(resources.Request<TextureAsset>("etc1s.ktx2"));
+    WASP_CHECK(t->format == TextureFormat::ETC2_RGB && t->mips[0].size() == 4 * 8);
+
+    TextureHandle h;
+    const Result r = resources.Load("broken.ktx2", h);
+    WASP_CHECK(!r.IsOk() && std::string(r.Message()).find("broken.ktx2") != std::string::npos);
+
+    // Cooking keeps the source; loading the cooked blob transcodes it.
+    std::string blob;
+    WASP_REQUIRE(resources.CookResource(ResourceKind::Texture, "uastc.ktx2", blob).IsOk());
+    WASP_CHECK(blob.size() < test::kRedUastc.size() + 64);
 }
 
 WASP_TEST(MeshTangents) {

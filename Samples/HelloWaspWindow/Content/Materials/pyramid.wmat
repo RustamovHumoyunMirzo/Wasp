@@ -1,5 +1,8 @@
 wasp-material 1
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 The Wasp Authors
+# Basis Universal (UASTC) texture: transcoded to BC7, ASTC or ETC2 for the GPU.
 baseColor 1 1 1 1
-baseTexture "Textures/stripes.tga"
+baseTexture "Textures/stripes.ktx2"
+# Tiled twice and turned 90 degrees (KHR_texture_transform equivalent).
+baseTextureTransform 0 0 2 2 90

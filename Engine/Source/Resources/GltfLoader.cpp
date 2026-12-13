@@ -602,13 +602,26 @@ private:
         if (!info->IsObject()) return Fail(m_name + "." + key + " is not an object");
         usize textureIndex = 0, texCoord = 0, source = 0;
         if (!Index(*info, "index", textureIndex, true) || !Index(*info, "texCoord", texCoord, false)) return false;
-        if (texCoord != 0) return true; // only TEXCOORD_0 is imported
+        // KHR_texture_transform: offset, rotation, scale, and an optional texCoord override.
+        if (const JsonValue* ext = info->Find("extensions"); ext && ext->IsObject())
+            if (const JsonValue* t = ext->Find("KHR_texture_transform"); t) {
+                if (!t->IsObject()) return Fail(m_name + "." + key + ": KHR_texture_transform is not an object");
+                const std::string saved = m_name;
+                m_name += std::string(".") + key + ".KHR_texture_transform";
+                const bool ok = Factor(*t, "offset", ref.transform.offset, 2, -1e6f, 1e6f) &&
+                                Factor(*t, "scale", ref.transform.scale, 2, -1e6f, 1e6f) &&
+                                Factor(*t, "rotation", &ref.transform.rotation, 1, -1e6f, 1e6f) &&
+                                (!t->Find("texCoord") || Index(*t, "texCoord", texCoord, true));
+                m_name = saved;
+                if (!ok) return false;
+            }
+        if (texCoord > 1) return true; // TEXCOORD_0 and TEXCOORD_1 only
+        ref.transform.uvSet = u8(texCoord);
         const JsonValue* texture = Element("textures", textureIndex);
         if (!texture) return false;
-        const JsonValue* holder = texture;
-        if (!texture->Find("source"))
-            if (const JsonValue* ext = texture->Find("extensions"); ext && ext->IsObject())
-                if (const JsonValue* basis = ext->Find("KHR_texture_basisu"); basis && basis->IsObject()) holder = basis;
+        const JsonValue* holder = texture; // Basis images when the file has them (we transcode them)
+        if (const JsonValue* ext = texture->Find("extensions"); ext && ext->IsObject())
+            if (const JsonValue* basis = ext->Find("KHR_texture_basisu"); basis && basis->IsObject() && basis->Find("source")) holder = basis;
         if (!holder->Find("source")) return true; // an image format we cannot read
         if (!Index(*holder, "source", source, true)) return false;
         const JsonValue* image = Element("images", source);
@@ -682,7 +695,7 @@ private:
         if (!attributes->Find("POSITION")) return Fail("primitive has no POSITION");
         usize positionAccessor = 0, count = 0;
         if (!Index(*attributes, "POSITION", positionAccessor, true)) return false;
-        std::vector<f32> positions, normals, uvs, tangents;
+        std::vector<f32> positions, normals, uvs, uvs1, tangents;
         if (!ReadFloats(positionAccessor, 3, positions, count)) return false;
         const usize vertexCount = count;
         const bool hasNormals = attributes->Find("NORMAL") != nullptr;
@@ -696,6 +709,13 @@ private:
             if (!Index(*attributes, "TEXCOORD_0", a, true) || !ReadFloats(a, 2, uvs, count)) return false;
             if (count != vertexCount) return Fail("TEXCOORD_0 count differs from POSITION");
         }
+        if (attributes->Find("TEXCOORD_1")) {
+            usize a = 0;
+            if (!Index(*attributes, "TEXCOORD_1", a, true) || !ReadFloats(a, 2, uvs1, count)) return false;
+            if (count != vertexCount) return Fail("TEXCOORD_1 count differs from POSITION");
+        }
+        // Without a second set, TEXCOORD_1 is a copy of TEXCOORD_0.
+        const std::vector<f32>& second = uvs1.empty() ? uvs : uvs1;
         if (attributes->Find("TANGENT") && hasNormals) {
             usize a = 0;
             if (!Index(*attributes, "TANGENT", a, true) || !ReadFloats(a, 4, tangents, count)) return false;
@@ -763,6 +783,7 @@ private:
                 transformPoint(&positions[v * 3], out.position);
                 transformNormal(&normals[v * 3], out.normal);
                 if (!uvs.empty()) out.uv[0] = uvs[v * 2], out.uv[1] = uvs[v * 2 + 1];
+                if (!second.empty()) out.uv1[0] = second[v * 2], out.uv1[1] = second[v * 2 + 1];
                 if (fileTangents) {
                     const f32* t = &tangents[v * 4];
                     for (int r = 0; r < 3; ++r) out.tangent[r] = m[r] * t[0] + m[4 + r] * t[1] + m[8 + r] * t[2];
@@ -781,6 +802,7 @@ private:
                     const u32 v = tris[t + usize(k)];
                     transformPoint(&positions[usize(v) * 3], corner[k].position);
                     if (!uvs.empty()) corner[k].uv[0] = uvs[usize(v) * 2], corner[k].uv[1] = uvs[usize(v) * 2 + 1];
+                    if (!second.empty()) corner[k].uv1[0] = second[usize(v) * 2], corner[k].uv1[1] = second[usize(v) * 2 + 1];
                 }
                 const f32* p0 = corner[0].position;
                 const f32* p1 = corner[1].position;

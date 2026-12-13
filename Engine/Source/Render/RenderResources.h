@@ -40,6 +40,11 @@ inline bool ResolveMeshObject(ResourceManager& resources, const MeshObjectData& 
     out.params.alphaCutoff = m.alphaCutoff;
     out.params.doubleSided = m.doubleSided;
     out.params.sampler = m.sampler;
+    out.params.baseTransform = m.baseTransform;
+    out.params.metallicRoughnessTransform = m.metallicRoughnessTransform;
+    out.params.normalTransform = m.normalTransform;
+    out.params.occlusionTransform = m.occlusionTransform;
+    out.params.emissiveTransform = m.emissiveTransform;
     const std::string* paths[kMapCount] = {&m.baseTexture, &m.metallicRoughnessTexture, &m.normalTexture, &m.occlusionTexture, &m.emissiveTexture};
     for (u32 i = 0; i < kMapCount; ++i) {
         const std::string_view fallback = i == kMapNormal ? "builtin:normal" : "builtin:white";

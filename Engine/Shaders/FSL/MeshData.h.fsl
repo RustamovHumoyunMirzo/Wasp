@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// The mesh pass's vertex-to-pixel interface (and the material constants).
+#ifndef WASP_MESH_DATA_H
+#define WASP_MESH_DATA_H
+
+#include "MaterialData.h.fsl"
+
+STRUCT(VSOutput)
+{
+    DATA(float4, Position, SV_Position);
+    DATA(float4, Color, COLOR);
+    DATA(float4, Uv, TEXCOORD0);       // xy: UV set 0, zw: UV set 1
+    DATA(float3, WorldPos, TEXCOORD1);
+    DATA(float3, Normal, TEXCOORD2);
+    DATA(float4, Tangent, TEXCOORD3);
+    DATA(float3, Eye, TEXCOORD4);
+};
+
+#endif

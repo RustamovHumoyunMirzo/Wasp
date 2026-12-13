@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// Per-material constants (one 256-byte slot per material set; must match
+// MaterialConstants in TheForgeRenderBackend.cpp). Include before Wasp.srt.h.
+#ifndef WASP_MATERIAL_DATA_H
+#define WASP_MATERIAL_DATA_H
+
+STRUCT(MaterialData)
+{
+    DATA(float4, factors0, None);     // metallic, roughness, normal scale, occlusion strength
+    DATA(float4, factors1, None);     // emissive rgb, alpha cutoff (< 0: no alpha test)
+    DATA(float4, uvMatrix[5], None);  // per map (base, metal-rough, normal, occlusion, emissive): 2x2 row-major
+    DATA(float4, uvOffset[5], None);  // per map: offset u, v; UV set (0 or 1); unused
+};
+
+#endif

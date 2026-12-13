@@ -361,15 +361,16 @@ WASP_TEST(GltfMaterialsTexturesAndPrimitives) {
 }
 
 // Every metallic-roughness material input: factors, five texture slots,
-// sampler, alpha mode, double-sidedness, emissive strength, and the
-// KHR_texture_basisu fallback to the plain source.
+// sampler, alpha mode, double-sidedness, emissive strength, texture
+// transforms and UV sets, and KHR_texture_basisu sources (preferred).
 WASP_TEST(GltfPbrMaterials) {
     GltfContent content;
     const std::string json = QuadJson(R"({"byteLength":140,"uri":"quad.bin"})", R"([{"mesh":0}])", R"(
-      "extensionsUsed":["KHR_materials_emissive_strength","KHR_texture_basisu"],
+      "extensionsUsed":["KHR_materials_emissive_strength","KHR_texture_basisu","KHR_texture_transform"],
       "materials":[
         {"name":"Full",
-         "pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,0.75],"baseColorTexture":{"index":0},
+         "pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,0.75],"baseColorTexture":{"index":0,
+                                   "extensions":{"KHR_texture_transform":{"offset":[0.5,0.25],"scale":[2,3],"rotation":1.5}}},
                                  "metallicFactor":0.25,"roughnessFactor":0.75,"metallicRoughnessTexture":{"index":1}},
          "normalTexture":{"index":2,"scale":0.5},
          "occlusionTexture":{"index":0,"strength":0.3},
@@ -377,7 +378,9 @@ WASP_TEST(GltfPbrMaterials) {
          "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}},
          "alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true},
         {"name":"Defaults"},
-        {"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":1}}}],
+        {"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":1}},
+         "emissiveTexture":{"index":1,"texCoord":2},
+         "normalTexture":{"index":1,"extensions":{"KHR_texture_transform":{"texCoord":1}}}}],
       "samplers":[{"magFilter":9728,"minFilter":9984,"wrapS":33071,"wrapT":33648}],
       "textures":[{"source":0,"sampler":0},{"source":1},
                   {"source":0,"extensions":{"KHR_texture_basisu":{"source":2}}}],
@@ -396,7 +399,10 @@ WASP_TEST(GltfPbrMaterials) {
     const MaterialAsset* m = resources.Get(full);
     WASP_CHECK(m->baseColor == Color(1.f, 0.5f, 0.25f, 0.75f) && m->baseTexture == "Meshes/a.png");
     WASP_CHECK(Near(m->metallic, 0.25f) && Near(m->roughness, 0.75f) && m->metallicRoughnessTexture == "Meshes/b.png");
-    WASP_CHECK(m->normalTexture == "Meshes/a.png" && Near(m->normalScale, 0.5f)); // basisu source skipped: plain source used
+    WASP_CHECK(m->baseTransform.offset[0] == 0.5f && m->baseTransform.offset[1] == 0.25f && m->baseTransform.scale[0] == 2.f &&
+               m->baseTransform.scale[1] == 3.f && m->baseTransform.rotation == 1.5f && m->baseTransform.uvSet == 0);
+    WASP_CHECK(m->metallicRoughnessTransform == TextureTransform{});
+    WASP_CHECK(m->normalTexture == "Meshes/c.ktx2" && Near(m->normalScale, 0.5f)); // the basisu source wins
     WASP_CHECK(m->occlusionTexture == "Meshes/a.png" && Near(m->occlusionStrength, 0.3f));
     WASP_CHECK(m->emissiveTexture == "Meshes/b.png" && Near(m->emissive.r, 4.f) && Near(m->emissive.g, 2.f) && Near(m->emissive.b, 0.f));
     WASP_CHECK(m->alphaMode == AlphaMode::Mask && Near(m->alphaCutoff, 0.25f) && m->doubleSided);
@@ -411,8 +417,10 @@ WASP_TEST(GltfPbrMaterials) {
     WASP_CHECK(m->sampler == SamplerSettings{});
 
     WASP_REQUIRE(resources.Load("Meshes/pbr.gltf#material=2", blend).IsOk());
-    m = resources.Get(blend); // second UV set: not supported, so no texture
-    WASP_CHECK(m->alphaMode == AlphaMode::Blend && m->baseTexture.empty());
+    m = resources.Get(blend); // TEXCOORD_1 is read; sets past it are not, so that map is left out
+    WASP_CHECK(m->alphaMode == AlphaMode::Blend && m->baseTexture == "Meshes/a.png" && m->baseTransform.uvSet == 1);
+    WASP_CHECK(m->normalTexture == "Meshes/b.png" && m->normalTransform.uvSet == 1); // the transform's texCoord overrides
+    WASP_CHECK(m->emissiveTexture.empty());
 
     // Imported meshes get tangents: the quad's UVs run along +X.
     MeshHandle quad;

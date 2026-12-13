@@ -8,9 +8,10 @@
 //   string: u32 length + bytes
 //
 // Payload per kind (f32 stored as its IEEE bits):
-//   mesh:     u32 vertexCount { 12 x f32 } u32 indexCount { u32 } 6 x f32 bounds
+//   mesh:     u32 vertexCount { 14 x f32 } u32 indexCount { u32 } 6 x f32 bounds
 //   texture:  u32 width u32 height u8 srgb u32 mipCount { u32 size bytes }
-//   material: every MaterialAsset field in declaration order (enums as u8)
+//   material: every MaterialAsset field in declaration order (enums as u8;
+//             transforms: 5 x f32 + u8 uvSet)
 //   audio:    u32 sampleRate u32 channels u32 count { f32 }
 //   font:     u32 size bytes i32 ascent i32 descent i32 lineGap
 //   prefab:   u32 nodeCount { string path, type; i32 parent; values; u32 n { name, values }; string nestedPrefab }
@@ -27,7 +28,7 @@
 
 namespace wasp {
 
-constexpr u32 kCookedAssetVersion = 1;
+constexpr u32 kCookedAssetVersion = 2;
 
 // The manifest in a cooked content directory:
 //   wasp-cooked 1

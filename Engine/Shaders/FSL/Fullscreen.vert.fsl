@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// One triangle covering the screen (no vertex buffer).
+STRUCT(VSOutput)
+{
+    DATA(float4, Position, SV_Position);
+};
+
+ROOT_SIGNATURE(DefaultRootSignature)
+VSOutput VS_MAIN(SV_VertexID(uint) VertexID)
+{
+    INIT_MAIN;
+    VSOutput Out;
+    float2 uv = float2((VertexID << 1) & 2, VertexID & 2);
+    Out.Position = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    RETURN(Out);
+}

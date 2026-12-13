@@ -14,8 +14,9 @@ struct MeshVertex {
     f32 normal[3];
     f32 uv[2];
     f32 tangent[4]; // xyz: tangent along +u; w: bitangent sign (+1/-1), for normal maps
+    f32 uv1[2];     // second UV set (glTF TEXCOORD_1); a copy of 'uv' when the source has none
 };
-static_assert(sizeof(MeshVertex) == 48);
+static_assert(sizeof(MeshVertex) == 56);
 
 struct MeshAsset {
     std::vector<MeshVertex> vertices;

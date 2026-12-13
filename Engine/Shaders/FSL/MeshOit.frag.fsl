@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// Blended surfaces: weighted blended order-independent transparency
+// (McGuire and Bavoil 2013). Accumulates weighted premultiplied color and the
+// product of (1 - alpha); OitComposite.frag.fsl resolves them over the
+// opaque image. No sorting, so intersecting surfaces blend correctly.
+#include "MeshShading.h.fsl"
+
+STRUCT(PSOut)
+{
+    DATA(float4, Accum, SV_Target0);  // blend ONE, ONE
+    DATA(float4, Reveal, SV_Target1); // blend ZERO, ONE_MINUS_SRC_COLOR
+};
+
+ROOT_SIGNATURE(DefaultRootSignature)
+PSOut PS_MAIN(VSOutput In)
+{
+    INIT_MAIN;
+    PSOut Out;
+    float4 base = BaseColor(In);
+    if (gMaterial.factors1.w >= 0.0f)
+        clip(base.a - gMaterial.factors1.w); // alpha mask
+    float3 color = Shade(In, base);
+    float a = saturate(base.a);
+    // Weight by view distance (the paper's equation 7), so nearer layers dominate.
+    float z = length(In.Eye - In.WorldPos);
+    float w = a * clamp(10.0f / (1e-5f + pow(z / 5.0f, 2.0f) + pow(z / 200.0f, 6.0f)), 1e-2f, 3e3f);
+    Out.Accum = float4(color * a, a) * w;
+    Out.Reveal = float4(a, a, a, a);
+    RETURN(Out);
+}

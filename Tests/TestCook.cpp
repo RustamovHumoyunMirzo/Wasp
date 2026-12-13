@@ -3,6 +3,7 @@
 //
 // Asset cooking (ADR 0023): cook a content folder, then load everything from
 // the cooked output and compare with what the sources give.
+#include "BasisTestData.h"
 #include "TestHelpers.h"
 #include "TestImages.h"
 
@@ -10,6 +11,7 @@
 #include <Wasp3D/Resources/Cook.h>
 #include <Wasp3D/Serialization/SceneBinary.h>
 #include <Wasp3D/Serialization/SceneText.h>
+#include <wasp/wasp.h>
 
 #include <cstring>
 #include <filesystem>
@@ -71,6 +73,7 @@ std::string QuadBin() {
 
 void WriteContent(const Folders& f) {
     f.Write("Textures/a.png", test::MakePng(2, 2, {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 9}));
+    f.Write("Textures/red.ktx2", test::kRedUastc); // Basis Universal: cooked encoded, transcoded at load
     f.Write("Meshes/tri.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n");
     f.Write("Meshes/quad.gltf", kGltf);
     f.Write("Meshes/quad.bin", QuadBin());
@@ -97,13 +100,13 @@ WASP_TEST(CookRoundTrip) {
     WASP_CHECK(report.errors.empty() && report.warnings.empty());
     // tri.obj, a.png, m.wmat, tower.wprefab, quad.gltf as mesh and prefab, #mesh=0,
     // #mesh=0&primitive=0, #material=0, #image=0.
-    WASP_CHECK(report.resources == 10 && report.scenes == 1 && report.copied == 2);
+    WASP_CHECK(report.resources == 11 && report.scenes == 1 && report.copied == 2);
 
     // Output: manifest, blobs, binary scene, copied files; no cooked sources.
     WASP_CHECK(fs::exists(f.output / "cooked.manifest"));
     usize blobs = 0;
     for (const auto& entry : fs::directory_iterator(f.output / "Cooked")) blobs += entry.path().extension() == ".wca" ? 1 : 0;
-    WASP_CHECK(blobs == 10);
+    WASP_CHECK(blobs == 11);
     for (const char* gone : {"Textures/a.png", "Meshes/tri.obj", "Meshes/quad.gltf", "Meshes/quad.bin", "Materials/m.wmat", "Prefabs/tower.wprefab"})
         WASP_CHECK(!fs::exists(f.output / gone));
     WASP_CHECK(f.Read(f.output / "Scripts/notes.txt") == "not an asset: copied as is\n" && f.Read(f.output / "data.bin") == "raw game data");
@@ -137,6 +140,17 @@ WASP_TEST(CookRoundTrip) {
         WASP_REQUIRE(ship.Load(path, b).IsOk());
         WASP_CHECK(src.Get(a)->mips == ship.Get(b)->mips && src.Get(a)->srgb == ship.Get(b)->srgb && ship.Get(b)->width == 2);
     }
+    for (ResourceManager* resources : {&src, &ship}) {
+        TextureHandle h;
+        WASP_REQUIRE(resources->Load("Textures/red.ktx2", h).IsOk());
+        const TextureAsset* t = resources->Get(h);
+        WASP_CHECK(t->format == TextureFormat::RGBA8 && t->mips.size() == 4 && t->mips[0][0] > 240 && t->mips[0][1] < 16);
+    }
+    ship.SetGpuTextureFormats(TextureFormatBit(TextureFormat::ASTC_4x4));
+    TextureHandle astc;
+    WASP_REQUIRE(ship.Reload("Textures/red.ktx2").IsOk());
+    WASP_REQUIRE(ship.Load("Textures/red.ktx2", astc).IsOk());
+    WASP_CHECK(ship.Get(astc)->format == TextureFormat::ASTC_4x4);
     for (const char* path : {"Materials/m.wmat", "Meshes/quad.gltf#material=0"}) {
         MaterialHandle a, b;
         WASP_REQUIRE(src.Load(path, a).IsOk());
@@ -202,7 +216,7 @@ WASP_TEST(CookErrors) {
     // Bad files are reported; everything else still cooks.
     const Result r = CookContent(*engine, f.source.string(), f.output.string(), report);
     WASP_CHECK(!r.IsOk() && report.errors.size() == 2);
-    WASP_CHECK(report.resources == 10 && report.scenes == 1);
+    WASP_CHECK(report.resources == 11 && report.scenes == 1);
     WASP_CHECK(std::string(r.Message()).find("broken.png") != std::string::npos);
     WASP_CHECK(!fs::exists(f.output / "Scenes/bad.wscene"));
     // The engine's resource manager is left as it was.
@@ -214,4 +228,29 @@ WASP_TEST(CookErrors) {
     WASP_REQUIRE(ship);
     ship->Resources().SetContentDirectory(f.output.string());
     WASP_CHECK(!ship->Resources().HasCookedContent());
+}
+
+WASP_TEST(CookThroughCApi) {
+    Folders f;
+    WriteContent(f);
+    f.Write("Textures/broken.png", "not a png");
+    WaspEngineDesc desc = {};
+    desc.apiVersion = WASP_API_VERSION;
+    WaspEngine* engine = nullptr;
+    WASP_REQUIRE(wasp_engine_create(&desc, &engine) == WASP_OK);
+    uint32_t resources = 0, scenes = 0, errors = 0;
+    const std::string src = f.source.string(), out = f.output.string();
+    WASP_CHECK(wasp_resources_cook(engine, src.c_str(), out.c_str(), &resources, &scenes, &errors) == WASP_ERROR_INVALID_ARGUMENT);
+    WASP_CHECK(resources == 11 && scenes == 1 && errors == 1);
+    WASP_CHECK(std::string(wasp_last_error()).find("broken.png") != std::string::npos);
+    fs::remove(f.source / "Textures/broken.png");
+    WASP_CHECK(wasp_resources_cook(engine, src.c_str(), out.c_str(), nullptr, nullptr, &errors) == WASP_OK && errors == 0);
+    WASP_CHECK(wasp_resources_cook(engine, nullptr, out.c_str(), nullptr, nullptr, nullptr) == WASP_ERROR_INVALID_ARGUMENT);
+    // The shipped folder answers through the C ABI too.
+    WASP_CHECK(wasp_resources_set_content_directory(engine, out.c_str()) == WASP_OK);
+    uint32_t vertices = 0;
+    WASP_CHECK(wasp_resources_mesh_info(engine, "Meshes/tri.obj", &vertices, nullptr) == WASP_OK && vertices == 3);
+    // Any spelling of a glTF part names the same (cooked) resource.
+    WASP_CHECK(wasp_resources_mesh_info(engine, "Meshes/quad.gltf#primitive=00&mesh=0", &vertices, nullptr) == WASP_OK && vertices == 4);
+    wasp_engine_destroy(engine);
 }

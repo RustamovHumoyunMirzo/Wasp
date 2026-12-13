@@ -177,6 +177,7 @@ void WriteCookedAsset(ResourceKind kind, const void* asset, std::span<const std:
             for (f32 f : v.normal) w.F32(f);
             for (f32 f : v.uv) w.F32(f);
             for (f32 f : v.tangent) w.F32(f);
+            for (f32 f : v.uv1) w.F32(f);
         }
         w.U32(u32(m.indices.size()));
         for (u32 i : m.indices) w.U32(i);
@@ -186,7 +187,7 @@ void WriteCookedAsset(ResourceKind kind, const void* asset, std::span<const std:
     }
     case ResourceKind::Texture: {
         const auto& t = *static_cast<const TextureAsset*>(asset);
-        w.U32(t.width), w.U32(t.height), w.U8(t.srgb ? 1 : 0);
+        w.U32(t.width), w.U32(t.height), w.U8(t.srgb ? 1 : 0), w.U8(u8(t.format));
         w.U32(u32(t.mips.size()));
         for (const auto& mip : t.mips) w.Bytes(mip.data(), mip.size());
         break;
@@ -200,6 +201,10 @@ void WriteCookedAsset(ResourceKind kind, const void* asset, std::span<const std:
         w.ColorValue(m.emissive), w.Str(m.emissiveTexture);
         w.U8(u8(m.alphaMode)), w.F32(m.alphaCutoff), w.U8(m.doubleSided ? 1 : 0);
         WriteSampler(w, m.sampler);
+        for (const TextureTransform* t : {&m.baseTransform, &m.metallicRoughnessTransform, &m.normalTransform, &m.occlusionTransform, &m.emissiveTransform}) {
+            w.F32(t->offset[0]), w.F32(t->offset[1]), w.F32(t->scale[0]), w.F32(t->scale[1]), w.F32(t->rotation);
+            w.U8(t->uvSet);
+        }
         break;
     }
     case ResourceKind::AudioClip: {
@@ -246,12 +251,13 @@ Result ReadCookedAsset(ResourceKind kind, std::string_view bytes, std::shared_pt
     switch (kind) {
     case ResourceKind::Mesh: {
         auto m = std::make_shared<MeshAsset>();
-        m->vertices.resize(r.Count(48));
+        m->vertices.resize(r.Count(56));
         for (MeshVertex& v : m->vertices) {
             for (f32& f : v.position) f = r.F32();
             for (f32& f : v.normal) f = r.F32();
             for (f32& f : v.uv) f = r.F32();
             for (f32& f : v.tangent) f = r.F32();
+            for (f32& f : v.uv1) f = r.F32();
         }
         m->indices.resize(r.Count(4));
         for (u32& i : m->indices) {
@@ -267,13 +273,17 @@ Result ReadCookedAsset(ResourceKind kind, std::string_view bytes, std::shared_pt
     case ResourceKind::Texture: {
         auto t = std::make_shared<TextureAsset>();
         t->width = r.U32(), t->height = r.U32(), t->srgb = r.U8() != 0;
+        const u8 format = r.U8();
+        if (format >= u8(TextureFormat::Count)) return Fail(error, "bad texture format");
+        t->format = TextureFormat(format);
         if (t->width == 0 || t->height == 0 || t->width > kMaxTextureSize || t->height > kMaxTextureSize) return Fail(error, "bad texture size");
         t->mips.resize(r.Count(4));
-        if (t->mips.empty()) r.ok = false;
+        if (t->mips.empty() || (t->format == TextureFormat::Ktx2Encoded && t->mips.size() != 1)) r.ok = false;
         for (usize level = 0; level < t->mips.size() && r.ok; ++level) {
-            const usize w = std::max<usize>(1, t->width >> level), h = std::max<usize>(1, t->height >> level);
+            const u32 w = std::max(1u, t->width >> level), h = std::max(1u, t->height >> level);
             const u32 size = r.Count(1);
-            if (size != w * h * 4 || !r.Need(size)) return Fail(error, "texture level " + std::to_string(level) + " has the wrong size");
+            const bool sized = t->format == TextureFormat::Ktx2Encoded ? size > 0 : size == TextureLevelSize(t->format, w, h);
+            if (!sized || !r.Need(size)) return Fail(error, "texture level " + std::to_string(level) + " has the wrong size");
             t->mips[level].assign(bytes.data() + r.at, bytes.data() + r.at + size);
             r.at += size;
             if (w == 1 && h == 1 && level + 1 < t->mips.size()) return Fail(error, "too many texture levels");
@@ -293,6 +303,11 @@ Result ReadCookedAsset(ResourceKind kind, std::string_view bytes, std::shared_pt
         m->alphaMode = AlphaMode(alpha);
         m->alphaCutoff = r.F32(), m->doubleSided = r.U8() != 0;
         if (!ReadSampler(r, m->sampler)) r.ok = false;
+        for (TextureTransform* t : {&m->baseTransform, &m->metallicRoughnessTransform, &m->normalTransform, &m->occlusionTransform, &m->emissiveTransform}) {
+            t->offset[0] = r.F32(), t->offset[1] = r.F32(), t->scale[0] = r.F32(), t->scale[1] = r.F32(), t->rotation = r.F32();
+            t->uvSet = r.U8();
+            if (t->uvSet > 1) r.ok = false;
+        }
         asset = std::move(m);
         break;
     }

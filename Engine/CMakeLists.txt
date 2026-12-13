@@ -30,6 +30,8 @@ set(WASP3D_SOURCES
     Source/Resources/GltfLoader.cpp
     Source/Resources/Json.cpp
     Source/Resources/Ktx2Loader.cpp
+    Source/Resources/TextureTranscode.cpp
+    Source/Resources/TextureTranscode.h
     Source/Resources/Cook.cpp
     Source/Resources/CookedAsset.cpp
     Source/Prefab/Prefab.cpp
@@ -79,6 +81,33 @@ target_include_directories(wasp_stb_image PRIVATE
     "${PROJECT_SOURCE_DIR}/ThirdParty/TheForge/Common_3/Utilities/ThirdParty/OpenSource/Nothings")
 set_target_properties(wasp_stb_image PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden FOLDER "ThirdParty")
 target_sources(Wasp3D PRIVATE $<TARGET_OBJECTS:wasp_stb_image>)
+# Basis Universal transcoder (ADR 0024, Apache-2.0, ThirdParty/basis_universal):
+# turns Basis KTX2 textures into GPU block formats, and decodes BC/ASTC blocks
+# on the CPU when the GPU cannot read them. Third-party code like stb above.
+# Its zstd calls resolve to the zstd below (TheForge's). Formats Wasp never
+# requests are compiled out. TextureTranscode.cpp is the only engine file that
+# includes its headers, with the same definitions.
+set(WASP_BASISU_DIR "${PROJECT_SOURCE_DIR}/ThirdParty/basis_universal/transcoder")
+if(NOT EXISTS "${WASP_BASISU_DIR}/basisu_transcoder.cpp")
+    message(FATAL_ERROR "ThirdParty/basis_universal is missing: run 'git submodule update --init --depth 1'")
+endif()
+set(WASP_BASISU_DEFINITIONS
+    BASISD_SUPPORT_KTX2=1 BASISD_SUPPORT_KTX2_ZSTD=1
+    BASISD_SUPPORT_PVRTC1=0 BASISD_SUPPORT_PVRTC2=0 BASISD_SUPPORT_ATC=0 BASISD_SUPPORT_FXT1=0)
+add_library(wasp_basisu OBJECT "${WASP_BASISU_DIR}/basisu_transcoder.cpp")
+target_compile_definitions(wasp_basisu PRIVATE ${WASP_BASISU_DEFINITIONS})
+target_compile_features(wasp_basisu PRIVATE cxx_std_17)
+set_target_properties(wasp_basisu PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON FOLDER "ThirdParty")
+if(MSVC)
+    target_compile_options(wasp_basisu PRIVATE /W0 /bigobj)
+else()
+    target_compile_options(wasp_basisu PRIVATE -w)
+endif()
+target_sources(Wasp3D PRIVATE $<TARGET_OBJECTS:wasp_basisu>)
+target_include_directories(Wasp3D SYSTEM PRIVATE "${WASP_BASISU_DIR}")
+set_source_files_properties(Source/Resources/TextureTranscode.cpp PROPERTIES COMPILE_DEFINITIONS "${WASP_BASISU_DEFINITIONS}")
+
 # zstd (KTX2 supercompression, ADR 0021): the decompressor bundled with
 # TheForge. The TheForge library already contains it. Other builds compile a
 # copy made here at configure time: TheForge's common/debug.h includes
@@ -125,6 +154,12 @@ if(WASP_WITH_THEFORGE)
     wasp_add_fsl_shaders(Wasp3D LIST "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/shaders.list"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.vert.fsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Mesh.frag.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/MeshOit.frag.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/MeshShading.h.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/MeshData.h.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/MaterialData.h.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Fullscreen.vert.fsl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/OitComposite.frag.fsl"
                 "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/FSL/Wasp.srt.h")
     wasp_copy_theforge_runtime(Wasp3D)
 endif()

@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace wasp {
 namespace {
@@ -111,7 +112,30 @@ Result ParseMaterial(std::string_view text, MaterialAsset& out, std::string& err
                                : key == "occlusionTexture"         ? &out.occlusionTexture
                                : key == "emissiveTexture"          ? &out.emissiveTexture
                                                                    : nullptr;
-        if (key == "baseColor") {
+        // "<map>Transform offsetU offsetV scaleU scaleV rotationDegrees", "<map>UvSet 0|1".
+        TextureTransform* transform = nullptr;
+        bool uvSet = false;
+        for (auto [name, t] : {std::pair{std::string_view("base"), &out.baseTransform},
+                               std::pair{std::string_view("metallicRoughness"), &out.metallicRoughnessTransform},
+                               std::pair{std::string_view("normal"), &out.normalTransform},
+                               std::pair{std::string_view("occlusion"), &out.occlusionTransform},
+                               std::pair{std::string_view("emissive"), &out.emissiveTransform}}) {
+            if (!key.starts_with(name) || !key.substr(name.size()).starts_with("Texture")) continue;
+            const std::string_view suffix = key.substr(name.size() + 7);
+            if (suffix == "Transform") transform = t;
+            else if (suffix == "UvSet") transform = t, uvSet = true;
+        }
+        if (transform && uvSet) {
+            f32 set = 0;
+            if (!Number(Token(rest), set) || (set != 0.f && set != 1.f)) return fail("expected UV set 0 or 1");
+            transform->uvSet = u8(set);
+        } else if (transform) {
+            f32 v[5];
+            for (f32& x : v)
+                if (!Number(Token(rest), x) || std::fabs(x) > kBig) return fail("expected offsetU offsetV scaleU scaleV rotation (degrees)");
+            transform->offset[0] = v[0], transform->offset[1] = v[1], transform->scale[0] = v[2], transform->scale[1] = v[3];
+            transform->rotation = v[4] * 0.017453292519943295f;
+        } else if (key == "baseColor") {
             f32 c[4];
             for (f32& v : c)
                 if (!Number(Token(rest), v)) return fail("baseColor expects four numbers");

@@ -40,7 +40,9 @@
 - [x] glTF materials and textures (base color factor and texture; embedded and external images), one object per primitive (ADR 0020)
 - [x] PBR materials (ADR 0022): metallic-roughness, normal/occlusion/emissive maps, alpha modes, samplers, tangents; full glTF material import
 - [x] KTX2 textures with zstd (ADR 0021)
-- [x] Asset pipeline (ADR 0023): `WaspCook` / `CookContent`, cooked blobs for every resource kind, text to binary scenes, cooked content loaded transparently
+- [x] Asset pipeline (ADR 0023): `WaspCook` / `CookContent`, cooked blobs for every resource kind, text to binary scenes, cooked content loaded transparently; `wasp_resources_cook`
+- [x] GPU block-compressed textures and Basis Universal transcoding (ADR 0024)
+- [x] Order-independent transparency, texture transforms, second UV set (ADR 0025)
 
 ## M3: First real scripting language (next)
 - [ ] Choose (Lua / C# / other: ADR; must run without JIT on iOS), implement the generic binder per `AddingAScriptingLanguage.md`

@@ -10,6 +10,7 @@
 #include "FontLoader.h"
 #include "GltfLoader.h"
 #include "Ktx2Loader.h"
+#include "TextureTranscode.h"
 #include "Prefab/PrefabFlatten.h"
 #include "MaterialLoader.h"
 #include "ObjLoader.h"
@@ -268,6 +269,11 @@ Result Parse(LoadContext& ctx, std::string_view b, MaterialAsset& a, std::string
     a.alphaCutoff = info.alphaCutoff;
     a.doubleSided = info.doubleSided;
     a.sampler = info.sampler;
+    a.baseTransform = info.baseTexture.transform;
+    a.metallicRoughnessTransform = info.metallicRoughnessTexture.transform;
+    a.normalTransform = info.normalTexture.transform;
+    a.occlusionTransform = info.occlusionTexture.transform;
+    a.emissiveTransform = info.emissiveTexture.transform;
     return Result::Ok();
 }
 Result Parse(LoadContext&, std::string_view b, AudioClipAsset& a, std::string& e) { return ParseWav(b, a, e); }
@@ -340,7 +346,7 @@ LoadOutput LoadTyped(LoadContext& ctx) {
 }
 
 // Pure: reads and decodes. Safe on the loader thread (touches no shared state).
-LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::string& root, const CookedContentIndex* cooked) {
+LoadOutput LoadAssetAsStored(ResourceKind kind, const std::string& path, const std::string& root, const CookedContentIndex* cooked) {
     LoadContext ctx;
     ctx.path = path;
     ctx.root = root;
@@ -358,6 +364,19 @@ LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::stri
     case ResourceKind::Count: break;
     }
     return Fail(ErrorCode::Internal, "bad resource kind");
+}
+
+// Loads, then puts textures in a format the GPU samples (textureFormats:
+// TextureFormatBit mask, or kKeepTextureFormats when cooking).
+LoadOutput LoadAsset(ResourceKind kind, const std::string& path, const std::string& root, const CookedContentIndex* cooked,
+                     u32 textureFormats) {
+    LoadOutput out = LoadAssetAsStored(kind, path, root, cooked);
+    if (kind == ResourceKind::Texture && out.data) {
+        std::string error;
+        if (Result r = FinishTexture(*static_cast<TextureAsset*>(out.data.get()), textureFormats, error); !r.IsOk())
+            return Fail(r.Code(), "'" + path + "': " + error);
+    }
+    return out;
 }
 
 } // namespace
@@ -387,6 +406,7 @@ struct ResourceManager::Loader {
         u64 ticket;
         std::string path, root;
         std::shared_ptr<const CookedContentIndex> cooked;
+        u32 textureFormats;
     };
     struct Done {
         Job job;
@@ -428,7 +448,7 @@ struct ResourceManager::Loader {
             jobs.pop_front();
             ++busy;
             lock.unlock();
-            LoadOutput output = LoadAsset(job.kind, job.path, job.root, job.cooked.get());
+            LoadOutput output = LoadAsset(job.kind, job.path, job.root, job.cooked.get(), job.textureFormats);
             lock.lock();
             done.push_back({std::move(job), std::move(output)});
             --busy;
@@ -492,7 +512,7 @@ Result ResourceManager::CookResource(ResourceKind kind, std::string_view rawPath
         m_error = "cannot cook '" + std::string(rawPath) + "': not a content file path";
         return {ErrorCode::InvalidArgument, m_error.c_str()};
     }
-    LoadOutput output = LoadAsset(kind, path, m_contentDirectory, nullptr);
+    LoadOutput output = LoadAsset(kind, path, m_contentDirectory, nullptr, kKeepTextureFormats);
     if (!output.data) {
         m_error = std::move(output.error);
         return {output.code, m_error.c_str()};
@@ -501,6 +521,8 @@ Result ResourceManager::CookResource(ResourceKind kind, std::string_view rawPath
     if (outDependencies) *outDependencies = std::move(output.dependencies);
     return Result::Ok();
 }
+
+void ResourceManager::SetGpuTextureFormats(u32 mask) { m_gpuTextureFormats = mask | TextureFormatBit(TextureFormat::RGBA8); }
 
 bool ResourceManager::NormalizePath(std::string_view path, std::string& out) {
     out.clear();
@@ -527,6 +549,18 @@ bool ResourceManager::NormalizePath(std::string_view path, std::string& out) {
     for (usize i = 0; i < parts.size(); ++i) {
         if (i) out.push_back('/');
         out.append(parts[i]);
+    }
+    // A glTF part fragment gets one spelling: keys in a fixed order, plain
+    // numbers ("#primitive=01&mesh=0" -> "#mesh=0&primitive=1"), so every
+    // spelling names the same resource (and the same cooked blob).
+    if (const usize hash = out.find('#'); hash != std::string::npos) {
+        FragmentKey keys[] = {{"mesh"}, {"primitive"}, {"material"}, {"image"}};
+        if (ParseFragment(std::string_view(out).substr(hash + 1), keys)) {
+            std::string fragment;
+            for (const FragmentKey& k : keys)
+                if (k.value >= 0) fragment += (fragment.empty() ? "" : "&") + std::string(k.name) + "=" + std::to_string(k.value);
+            if (!fragment.empty()) out = out.substr(0, hash + 1) + fragment;
+        }
     }
     return true;
 }
@@ -564,9 +598,9 @@ ResourceManager::RawHandle ResourceManager::RequestRaw(ResourceKind kind, std::s
         pool.byPath.emplace(path, index);
         if (m_async && !wait) {
             if (!m_loader) m_loader = std::make_unique<Loader>();
-            m_loader->Push({kind, index, slot.generation, slot.ticket, path, m_contentDirectory, m_cooked});
+            m_loader->Push({kind, index, slot.generation, slot.ticket, path, m_contentDirectory, m_cooked, m_gpuTextureFormats});
         } else {
-            LoadOutput output = LoadAsset(kind, path, m_contentDirectory, m_cooked.get());
+            LoadOutput output = LoadAsset(kind, path, m_contentDirectory, m_cooked.get(), m_gpuTextureFormats);
             Slot& s = pool.slots[index];
             s.dependencies = std::move(output.dependencies);
             if (output.data) {
@@ -663,7 +697,7 @@ u32 ResourceManager::CountRaw(ResourceKind kind) const {
 void ResourceManager::ReloadOne(ResourceKind kind, u32 index, Result& result) {
     Pool& pool = PoolOf(kind);
     const std::string path = pool.slots[index].path;
-    LoadOutput output = LoadAsset(kind, path, m_contentDirectory, m_cooked.get());
+    LoadOutput output = LoadAsset(kind, path, m_contentDirectory, m_cooked.get(), m_gpuTextureFormats);
     Slot& slot = pool.slots[index];
     slot.ticket = 0; // a background load still running is now stale
     if (output.data) {

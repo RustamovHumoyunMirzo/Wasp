@@ -36,10 +36,12 @@ Result ParseGltf(std::string_view data, const GltfFileReader& readFile, MeshAsse
 struct GltfTextureRef {
     i32 image = -1;
     std::string uri;
+    TextureTransform transform; // texCoord and KHR_texture_transform
     bool IsSet() const { return image >= 0 || !uri.empty(); }
 };
-// A glTF metallic-roughness material, with glTF's defaults. Textures that use
-// another UV set than TEXCOORD_0 are left out. The sampler is the base color
+// A glTF metallic-roughness material, with glTF's defaults. Textures on UV
+// sets past TEXCOORD_1 are left out. KHR_texture_basisu images are preferred
+// over the plain source. The sampler is the base color
 // texture's (else the first texture's that has one).
 struct GltfMaterialInfo {
     Color baseColor{1.f, 1.f, 1.f, 1.f};

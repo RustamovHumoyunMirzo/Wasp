@@ -14,11 +14,12 @@
 //   cameras (active, all scenes) sorted by priority  ->  one pass each
 //   meshes  (active, visible) grouped by (mesh, material, pipeline)
 //                                                     ->  one instanced draw each
-//   blended meshes: after the opaque ones, back to front
+//   blended meshes: weighted blended order-independent transparency into two
+//                   offscreen targets, then composited over the opaque image
 //
-// Per-instance data (clip transform, world transform, color, material numbers,
-// camera position) is written to a persistently mapped vertex stream; the
-// only descriptors are one PerBatch set per material (five maps + sampler).
+// Per-instance data (clip transform, world transform, color, camera position)
+// is written to a persistently mapped vertex stream. Each material gets a
+// PerBatch set (constants + five maps); samplers have their own sets.
 // Depth is reverse-Z (clear 0, GEQUAL); Camera::Projection() returns a regular
 // 0..1 projection and the flip happens here, at the API boundary.
 #include "TheForgeRenderBackend.h"
@@ -116,16 +117,62 @@ RenderTargetBarrier Transition(RenderTarget* target, ResourceState from, Resourc
 
 // Must match VSInput binding 1 in Engine/Shaders/FSL/Mesh.vert.fsl.
 struct Instance {
-    f32 mvp[16];      // clip-space transform, column-major
-    f32 world[12];    // world 3x3 as three float4 columns; w: translation
+    f32 mvp[16];   // clip-space transform, column-major
+    f32 world[12]; // world 3x3 as three float4 columns; w: translation
     f32 color[4];
-    f32 material0[4]; // metallic, roughness, normal scale, occlusion strength
-    f32 material1[4]; // emissive rgb, alpha cutoff (< 0: none)
-    f32 eye[4];       // camera world position
+    f32 eye[4];    // camera world position
 };
-static_assert(sizeof(Instance) == 176);
+static_assert(sizeof(Instance) == 144);
 
-// Pipelines: opaque (and alpha-masked) or blended, culled or double-sided.
+// Must match MaterialData in Engine/Shaders/FSL/MeshData.h.fsl. One slot of
+// kMaterialSlotSize bytes per material set (constant buffer alignment).
+struct MaterialConstants {
+    f32 factors0[4];     // metallic, roughness, normal scale, occlusion strength
+    f32 factors1[4];     // emissive rgb, alpha cutoff (< 0: none)
+    f32 uvMatrix[5][4];  // per map: 2x2 row-major
+    f32 uvOffset[5][4];  // per map: offset u, v; UV set; unused
+    friend bool operator==(const MaterialConstants&, const MaterialConstants&) = default;
+};
+static_assert(sizeof(MaterialConstants) == 192);
+constexpr u32 kMaterialSlotSize = 256;
+
+// GPU format of a texture format, linear or sRGB (formats without an sRGB variant are linear data).
+TinyImageFormat GpuFormat(TextureFormat format, bool srgb) {
+    switch (format) {
+    case TextureFormat::RGBA8: return srgb ? TinyImageFormat_R8G8B8A8_SRGB : TinyImageFormat_R8G8B8A8_UNORM;
+    case TextureFormat::BC1: return srgb ? TinyImageFormat_DXBC1_RGBA_SRGB : TinyImageFormat_DXBC1_RGBA_UNORM;
+    case TextureFormat::BC3: return srgb ? TinyImageFormat_DXBC3_SRGB : TinyImageFormat_DXBC3_UNORM;
+    case TextureFormat::BC4: return TinyImageFormat_DXBC4_UNORM;
+    case TextureFormat::BC5: return TinyImageFormat_DXBC5_UNORM;
+    case TextureFormat::BC7: return srgb ? TinyImageFormat_DXBC7_SRGB : TinyImageFormat_DXBC7_UNORM;
+    case TextureFormat::ETC2_RGB: return srgb ? TinyImageFormat_ETC2_R8G8B8_SRGB : TinyImageFormat_ETC2_R8G8B8_UNORM;
+    case TextureFormat::ETC2_RGBA: return srgb ? TinyImageFormat_ETC2_R8G8B8A8_SRGB : TinyImageFormat_ETC2_R8G8B8A8_UNORM;
+    case TextureFormat::EAC_R11: return TinyImageFormat_ETC2_EAC_R11_UNORM;
+    case TextureFormat::EAC_RG11: return TinyImageFormat_ETC2_EAC_R11G11_UNORM;
+    case TextureFormat::ASTC_4x4: return srgb ? TinyImageFormat_ASTC_4x4_SRGB : TinyImageFormat_ASTC_4x4_UNORM;
+    default: return TinyImageFormat_UNDEFINED;
+    }
+}
+
+MaterialConstants MakeConstants(const MaterialAsset& m) {
+    MaterialConstants c{};
+    c.factors0[0] = m.metallic, c.factors0[1] = m.roughness, c.factors0[2] = m.normalScale, c.factors0[3] = m.occlusionStrength;
+    c.factors1[0] = m.emissive.r, c.factors1[1] = m.emissive.g, c.factors1[2] = m.emissive.b;
+    c.factors1[3] = m.alphaMode == AlphaMode::Mask ? m.alphaCutoff : -1.f;
+    const TextureTransform* transforms[kMapCount] = {&m.baseTransform, &m.metallicRoughnessTransform, &m.normalTransform,
+                                                     &m.occlusionTransform, &m.emissiveTransform};
+    for (u32 i = 0; i < kMapCount; ++i) {
+        const TextureTransform& t = *transforms[i];
+        const f32 cs = std::cos(t.rotation), sn = std::sin(t.rotation);
+        // uv' = offset + [cos sin; -sin cos] * (scale * uv)
+        c.uvMatrix[i][0] = cs * t.scale[0], c.uvMatrix[i][1] = sn * t.scale[1];
+        c.uvMatrix[i][2] = -sn * t.scale[0], c.uvMatrix[i][3] = cs * t.scale[1];
+        c.uvOffset[i][0] = t.offset[0], c.uvOffset[i][1] = t.offset[1], c.uvOffset[i][2] = f32(t.uvSet), c.uvOffset[i][3] = 0.f;
+    }
+    return c;
+}
+
+// Pipelines: opaque (and alpha-masked) or blended (transparency targets), culled or double-sided.
 enum PipelineKind : u32 { kOpaque, kOpaqueTwoSided, kBlend, kBlendTwoSided, kPipelineCount };
 
 u32 SamplerKey(const SamplerSettings& s) {
@@ -366,7 +413,33 @@ private:
         shaderDesc.mVert.pFileName = "wasp_mesh.vert";
         shaderDesc.mFrag.pFileName = "wasp_mesh.frag";
         addShader(m_renderer, &shaderDesc, &m_meshShader);
-        if (!m_meshShader) return {ErrorCode::NotFound, "TheForge: engine shaders not found (CompiledShaders/ next to Wasp3D)"};
+        shaderDesc.mFrag.pFileName = "wasp_mesh_oit.frag";
+        addShader(m_renderer, &shaderDesc, &m_oitShader);
+        shaderDesc.mVert.pFileName = "wasp_fullscreen.vert";
+        shaderDesc.mFrag.pFileName = "wasp_oit_composite.frag";
+        addShader(m_renderer, &shaderDesc, &m_compositeShader);
+        if (!m_meshShader || !m_oitShader || !m_compositeShader)
+            return {ErrorCode::NotFound, "TheForge: engine shaders not found (CompiledShaders/ next to Wasp3D)"};
+
+        // Texture formats this GPU samples (both variants where sRGB exists):
+        // loading transcodes Basis textures to these and decodes others.
+        u32 textureFormats = 0;
+        for (u32 f = 0; f < u32(TextureFormat::Ktx2Encoded); ++f) {
+            const TinyImageFormat linear = GpuFormat(TextureFormat(f), false), srgb = GpuFormat(TextureFormat(f), true);
+            if ((m_renderer->pGpu->mFormatCaps[linear] & FORMAT_CAP_READ) && (m_renderer->pGpu->mFormatCaps[srgb] & FORMAT_CAP_READ))
+                textureFormats |= TextureFormatBit(TextureFormat(f));
+        }
+        m_engine->Resources().SetGpuTextureFormats(textureFormats);
+
+        BufferLoadDesc constantsDesc = {};
+        constantsDesc.mDesc.mDescriptors = DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        constantsDesc.mDesc.mMemoryUsage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU;
+        // No whole-buffer view: it would exceed the 64 KiB constant buffer limit; sets bind 256-byte ranges.
+        constantsDesc.mDesc.mFlags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT | BUFFER_CREATION_FLAG_NO_DESCRIPTOR_VIEW_CREATION;
+        constantsDesc.mDesc.mSize = u64(kMaxMaterialSets) * kMaterialSlotSize;
+        constantsDesc.mDesc.pName = "WaspMaterialConstants";
+        constantsDesc.ppBuffer = &m_materialConstants;
+        addResource(&constantsDesc, nullptr);
 
         // Meshes upload on first use (UploadMesh), from the engine's ResourceManager.
         BufferLoadDesc instanceDesc = {};
@@ -406,7 +479,12 @@ private:
         if (m_materialSet) removeDescriptorSet(m_renderer, m_materialSet);
         if (m_samplerSet) removeDescriptorSet(m_renderer, m_samplerSet);
         m_samplerSet = nullptr;
-        if (m_meshShader) removeShader(m_renderer, m_meshShader);
+        if (m_materialConstants) removeResource(m_materialConstants);
+        m_materialConstants = nullptr;
+        for (Shader** shader : {&m_meshShader, &m_oitShader, &m_compositeShader}) {
+            if (*shader) removeShader(m_renderer, *shader);
+            *shader = nullptr;
+        }
         exitRootSignature(m_renderer);
         exitResourceLoaderInterface(m_renderer);
         exitSemaphore(m_renderer, m_imageAcquired);
@@ -419,7 +497,6 @@ private:
         m_queue = nullptr;
         m_imageAcquired = nullptr;
         m_cmdRing = {};
-        m_meshShader = nullptr;
         m_meshes.clear(); // re-uploaded on demand after device recovery
         m_retired.clear();
         for (auto& variant : m_textures) variant.clear();
@@ -506,6 +583,14 @@ private:
         const ResourceManager& resources = m_engine->Resources();
         const TextureAsset* asset = resources.Get(handle);
         if (!asset || asset->mips.empty() || !m_renderer) return nullptr;
+        const TinyImageFormat format = GpuFormat(asset->format, colorMap && asset->srgb);
+        if (format == TinyImageFormat_UNDEFINED || !(m_renderer->pGpu->mFormatCaps[format] & FORMAT_CAP_READ)) {
+            // Only textures loaded before the renderer reported its formats can get here.
+            if (!m_warnedTextureFormat)
+                WASP_LOG_WARNING("TheForge backend: this GPU cannot sample %s textures; they use the default map", TextureFormatName(asset->format));
+            m_warnedTextureFormat = true;
+            return nullptr;
+        }
         if (handle.index >= kMaxTextures) {
             if (!m_warnedTextureLimit) WASP_LOG_WARNING("TheForge backend: more than %u textures in use; extra ones use the default map", kMaxTextures);
             m_warnedTextureLimit = true;
@@ -531,7 +616,7 @@ private:
         // sampled as black). Widen them by pixel replication; sampling is unchanged.
         const TextureAsset* source = asset;
         TextureAsset widened;
-        if (asset->width < 4 || asset->height < 4) {
+        if (asset->format == TextureFormat::RGBA8 && (asset->width < 4 || asset->height < 4)) {
             widened.width = std::max(4u, asset->width);
             widened.height = std::max(4u, asset->height);
             widened.srgb = srgb;
@@ -549,7 +634,7 @@ private:
         desc.mArraySize = 1;
         desc.mDepth = 1;
         desc.mDescriptors = DESCRIPTOR_TYPE_TEXTURE;
-        desc.mFormat = srgb ? TinyImageFormat_R8G8B8A8_SRGB : TinyImageFormat_R8G8B8A8_UNORM;
+        desc.mFormat = format;
         desc.mWidth = source->width;
         desc.mHeight = source->height;
         desc.mMipLevels = u32(source->mips.size());
@@ -573,6 +658,7 @@ private:
         for (u32 mip = 0; mip < source->mips.size(); ++mip) {
             const TextureSubresourceUpdate sub = update.getSubresourceUpdateDesc(mip, 0);
             const u8* src = source->mips[mip].data();
+            // Rows of pixels, or of 4x4 blocks; the asset's are tightly packed.
             for (u32 row = 0; row < sub.mRowCount; ++row)
                 std::memcpy(sub.pMappedData + usize(row) * sub.mDstRowStride, src + usize(row) * sub.mSrcRowStride, sub.mSrcRowStride);
         }
@@ -616,15 +702,18 @@ private:
         return key;
     }
 
-    // A material's GPU textures (its sampler is bound separately).
+    // A material set's contents: five GPU textures and the constants (the sampler is bound separately).
     struct MaterialKey {
         Texture* maps[kMapCount] = {};
+        MaterialConstants constants{};
         friend bool operator==(const MaterialKey&, const MaterialKey&) = default;
     };
     struct MaterialKeyHash {
         usize operator()(const MaterialKey& k) const {
             usize h = 1469598103934665603ull;
             for (Texture* t : k.maps) h = (h ^ std::hash<const void*>()(t)) * 1099511628211ull;
+            const auto* bytes = reinterpret_cast<const u8*>(&k.constants);
+            for (usize i = 0; i < sizeof(k.constants); ++i) h = (h ^ bytes[i]) * 1099511628211ull;
             return h;
         }
     };
@@ -634,7 +723,11 @@ private:
         if (auto it = m_materialSetIndex.find(key); it != m_materialSetIndex.end()) return it->second;
         if (m_materialSetCount == kMaxMaterialSets) return ~0u;
         const u32 index = m_materialSetCount++;
-        DescriptorData params[kMapCount] = {};
+        // A set's constants never change while the set is in use: a set is only
+        // reassigned after a flush, which waits for the GPU.
+        std::memcpy(static_cast<u8*>(m_materialConstants->pCpuMappedAddress) + usize(index) * kMaterialSlotSize, &key.constants,
+                    sizeof(key.constants));
+        DescriptorData params[kMapCount + 1] = {};
         static constexpr u32 kSlots[kMapCount] = {
             SRT_RES_IDX(WaspSrt, PerBatch, gBaseTexture), SRT_RES_IDX(WaspSrt, PerBatch, gMetallicRoughnessTexture),
             SRT_RES_IDX(WaspSrt, PerBatch, gNormalTexture), SRT_RES_IDX(WaspSrt, PerBatch, gOcclusionTexture),
@@ -645,7 +738,11 @@ private:
             params[i].mIndex = kSlots[i];
             params[i].ppTextures = &maps[i];
         }
-        updateDescriptorSet(m_renderer, index, m_materialSet, kMapCount, params);
+        DescriptorDataRange range = {index * kMaterialSlotSize, kMaterialSlotSize, 0};
+        params[kMapCount].mIndex = SRT_RES_IDX(WaspSrt, PerBatch, gMaterial);
+        params[kMapCount].ppBuffers = &m_materialConstants;
+        params[kMapCount].pRanges = &range;
+        updateDescriptorSet(m_renderer, index, m_materialSet, kMapCount + 1, params);
         m_materialSetIndex.emplace(key, index);
         return index;
     }
@@ -705,6 +802,33 @@ private:
         addRenderTarget(m_renderer, &depthDesc, &m_depth);
         if (!m_depth) return {ErrorCode::Internal, "TheForge: depth buffer creation failed"};
 
+        // Transparency targets: weighted color sum (premultiplied, alpha in w) and revealage.
+        RenderTargetDesc oitDesc = {};
+        oitDesc.mArraySize = 1;
+        oitDesc.mDepth = 1;
+        oitDesc.mWidth = m_width;
+        oitDesc.mHeight = m_height;
+        oitDesc.mSampleCount = SAMPLE_COUNT_1;
+        oitDesc.mDescriptors = DESCRIPTOR_TYPE_TEXTURE;
+        oitDesc.mStartState = RESOURCE_STATE_SHADER_RESOURCE;
+        oitDesc.mFormat = TinyImageFormat_R16G16B16A16_SFLOAT;
+        oitDesc.pName = "WaspOitAccum";
+        addRenderTarget(m_renderer, &oitDesc, &m_oitAccum);
+        oitDesc.mFormat = TinyImageFormat_R8_UNORM;
+        oitDesc.mClearValue.r = 1.f;
+        oitDesc.pName = "WaspOitReveal";
+        addRenderTarget(m_renderer, &oitDesc, &m_oitReveal);
+        if (!m_oitAccum || !m_oitReveal) return {ErrorCode::Internal, "TheForge: transparency target creation failed"};
+        DescriptorSetDesc frameSetDesc = SRT_SET_DESC(WaspSrt, PerFrame, 1, 0);
+        addDescriptorSet(m_renderer, &frameSetDesc, &m_oitSet);
+        if (!m_oitSet) return {ErrorCode::Internal, "TheForge: transparency descriptor set creation failed"};
+        DescriptorData oitParams[2] = {};
+        oitParams[0].mIndex = SRT_RES_IDX(WaspSrt, PerFrame, gOitAccum);
+        oitParams[0].ppTextures = &m_oitAccum->pTexture;
+        oitParams[1].mIndex = SRT_RES_IDX(WaspSrt, PerFrame, gOitReveal);
+        oitParams[1].ppTextures = &m_oitReveal->pTexture;
+        updateDescriptorSet(m_renderer, 0, m_oitSet, 2, oitParams);
+
         return AddPipeline();
     }
 
@@ -727,10 +851,9 @@ private:
         attrib(SEMANTIC_NORMAL, TinyImageFormat_R32G32B32_SFLOAT, 0, offsetof(MeshVertex, normal));
         attrib(SEMANTIC_TANGENT, TinyImageFormat_R32G32B32A32_SFLOAT, 0, offsetof(MeshVertex, tangent));
         attrib(SEMANTIC_TEXCOORD8, TinyImageFormat_R32G32_SFLOAT, 0, offsetof(MeshVertex, uv));
+        attrib(SEMANTIC_TEXCOORD9, TinyImageFormat_R32G32_SFLOAT, 0, offsetof(MeshVertex, uv1));
         for (u32 i = 0; i < 8; ++i) // TEXCOORD0..7: mvp (4), world (3), color (1)
             attrib(static_cast<ShaderSemantic>(SEMANTIC_TEXCOORD0 + i), TinyImageFormat_R32G32B32A32_SFLOAT, 1, i * 16);
-        attrib(SEMANTIC_TEXCOORD9, TinyImageFormat_R32G32B32A32_SFLOAT, 1, offsetof(Instance, material0));
-        attrib(SEMANTIC_COLOR, TinyImageFormat_R32G32B32A32_SFLOAT, 1, offsetof(Instance, material1));
         attrib(SEMANTIC_BITANGENT, TinyImageFormat_R32G32B32A32_SFLOAT, 1, offsetof(Instance, eye));
 
         for (u32 kind = 0; kind < kPipelineCount; ++kind) {
@@ -742,38 +865,80 @@ private:
 
             DepthStateDesc depthState = {};
             depthState.mDepthTest = true;
-            depthState.mDepthWrite = !blend; // blended surfaces do not hide what is drawn after them
+            depthState.mDepthWrite = !blend; // transparent surfaces do not hide each other
             depthState.mDepthFunc = CMP_GEQUAL;
 
+            // Transparency: target 0 sums weighted color (ONE, ONE), target 1
+            // multiplies revealage by (1 - alpha) (ZERO, ONE_MINUS_SRC_COLOR).
             BlendStateDesc blendState = {};
-            blendState.mSrcFactors[0] = BC_SRC_ALPHA;
-            blendState.mDstFactors[0] = BC_ONE_MINUS_SRC_ALPHA;
+            blendState.mSrcFactors[0] = BC_ONE;
+            blendState.mDstFactors[0] = BC_ONE;
             blendState.mSrcAlphaFactors[0] = BC_ONE;
-            blendState.mDstAlphaFactors[0] = BC_ONE_MINUS_SRC_ALPHA;
-            blendState.mBlendModes[0] = BM_ADD;
-            blendState.mBlendAlphaModes[0] = BM_ADD;
-            blendState.mColorWriteMasks[0] = COLOR_MASK_ALL;
-            blendState.mRenderTargetMask = BLEND_STATE_TARGET_0;
+            blendState.mDstAlphaFactors[0] = BC_ONE;
+            blendState.mSrcFactors[1] = BC_ZERO;
+            blendState.mDstFactors[1] = BC_ONE_MINUS_SRC_COLOR;
+            blendState.mSrcAlphaFactors[1] = BC_ZERO;
+            blendState.mDstAlphaFactors[1] = BC_ONE_MINUS_SRC_ALPHA;
+            for (u32 t = 0; t < 2; ++t) {
+                blendState.mBlendModes[t] = BM_ADD;
+                blendState.mBlendAlphaModes[t] = BM_ADD;
+                blendState.mColorWriteMasks[t] = COLOR_MASK_ALL;
+            }
+            blendState.mRenderTargetMask = BLEND_STATE_TARGET_0 | BLEND_STATE_TARGET_1;
+            blendState.mIndependentBlend = true;
 
+            TinyImageFormat oitFormats[2] = {m_oitAccum->mFormat, m_oitReveal->mFormat};
             PipelineDesc desc = {};
             desc.mType = PIPELINE_TYPE_GRAPHICS;
-            desc.pName = blend ? "WaspMeshBlend" : "WaspMesh";
+            desc.pName = blend ? "WaspMeshTransparent" : "WaspMesh";
             PIPELINE_LAYOUT_DESC(desc, SRT_LAYOUT_DESC(WaspSrt, Persistent), NULL, SRT_LAYOUT_DESC(WaspSrt, PerBatch), NULL);
             GraphicsPipelineDesc& gfx = desc.mGraphicsDesc;
             gfx.mPrimitiveTopo = PRIMITIVE_TOPO_TRI_LIST;
-            gfx.mRenderTargetCount = 1;
-            gfx.pColorFormats = &m_swapChain->ppRenderTargets[0]->mFormat;
-            gfx.mSampleCount = m_swapChain->ppRenderTargets[0]->mSampleCount;
-            gfx.mSampleQuality = m_swapChain->ppRenderTargets[0]->mSampleQuality;
+            gfx.mRenderTargetCount = blend ? 2 : 1;
+            gfx.pColorFormats = blend ? oitFormats : &m_swapChain->ppRenderTargets[0]->mFormat;
+            gfx.mSampleCount = SAMPLE_COUNT_1;
+            gfx.mSampleQuality = 0;
             gfx.mDepthStencilFormat = m_depth->mFormat;
             gfx.pDepthState = &depthState;
             gfx.pRasterizerState = &rasterizer;
             gfx.pBlendState = blend ? &blendState : nullptr;
-            gfx.pShaderProgram = m_meshShader;
+            gfx.pShaderProgram = blend ? m_oitShader : m_meshShader;
             gfx.pVertexLayout = &layout;
             addPipeline(m_renderer, &desc, &m_pipelines[kind]);
             if (!m_pipelines[kind]) return {ErrorCode::Internal, "TheForge: mesh pipeline creation failed"};
         }
+
+        // Composite: average transparent color over the opaque image, weighted by coverage.
+        BlendStateDesc over = {};
+        over.mSrcFactors[0] = BC_SRC_ALPHA;
+        over.mDstFactors[0] = BC_ONE_MINUS_SRC_ALPHA;
+        over.mSrcAlphaFactors[0] = BC_ONE;
+        over.mDstAlphaFactors[0] = BC_ONE_MINUS_SRC_ALPHA;
+        over.mBlendModes[0] = BM_ADD;
+        over.mBlendAlphaModes[0] = BM_ADD;
+        over.mColorWriteMasks[0] = COLOR_MASK_ALL;
+        over.mRenderTargetMask = BLEND_STATE_TARGET_0;
+        RasterizerStateDesc noCull = {};
+        noCull.mCullMode = CULL_MODE_NONE;
+        DepthStateDesc noDepth = {};
+        PipelineDesc desc = {};
+        desc.mType = PIPELINE_TYPE_GRAPHICS;
+        desc.pName = "WaspOitComposite";
+        PIPELINE_LAYOUT_DESC(desc, NULL, SRT_LAYOUT_DESC(WaspSrt, PerFrame), NULL, NULL);
+        GraphicsPipelineDesc& gfx = desc.mGraphicsDesc;
+        gfx.mPrimitiveTopo = PRIMITIVE_TOPO_TRI_LIST;
+        gfx.mRenderTargetCount = 1;
+        gfx.pColorFormats = &m_swapChain->ppRenderTargets[0]->mFormat;
+        gfx.mSampleCount = m_swapChain->ppRenderTargets[0]->mSampleCount;
+        gfx.mSampleQuality = m_swapChain->ppRenderTargets[0]->mSampleQuality;
+        gfx.mDepthStencilFormat = TinyImageFormat_UNDEFINED;
+        gfx.pDepthState = &noDepth;
+        gfx.pRasterizerState = &noCull;
+        gfx.pBlendState = &over;
+        gfx.pShaderProgram = m_compositeShader;
+        gfx.pVertexLayout = nullptr;
+        addPipeline(m_renderer, &desc, &m_compositePipeline);
+        if (!m_compositePipeline) return {ErrorCode::Internal, "TheForge: composite pipeline creation failed"};
         return Result::Ok();
     }
 
@@ -782,6 +947,13 @@ private:
             if (pipeline) removePipeline(m_renderer, pipeline);
             pipeline = nullptr;
         }
+        if (m_compositePipeline) removePipeline(m_renderer, m_compositePipeline);
+        if (m_oitSet) removeDescriptorSet(m_renderer, m_oitSet);
+        if (m_oitAccum) removeRenderTarget(m_renderer, m_oitAccum);
+        if (m_oitReveal) removeRenderTarget(m_renderer, m_oitReveal);
+        m_compositePipeline = nullptr;
+        m_oitSet = nullptr;
+        m_oitAccum = m_oitReveal = nullptr;
         if (m_depth) removeRenderTarget(m_renderer, m_depth);
         if (m_swapChain) removeSwapChain(m_renderer, m_swapChain);
         m_depth = nullptr;
@@ -824,6 +996,7 @@ private:
                 const i64 meshSlot = UploadMesh(resolved.mesh, uploaded);
                 if (meshSlot < 0) return;
                 MaterialKey key;
+                key.constants = MakeConstants(resolved.params);
                 for (u32 i = 0; i < kMapCount; ++i) {
                     key.maps[i] = UploadTexture(resolved.maps[i], IsColorMap(i), uploaded);
                     if (!key.maps[i]) // over the texture limit: the default map
@@ -835,9 +1008,7 @@ private:
                 if (sampler == ~0u) return;
                 const MaterialAsset& m = resolved.params;
                 const u32 pipeline = (m.alphaMode == AlphaMode::Blend ? kBlend : kOpaque) + (m.doubleSided ? 1u : 0u);
-                MeshInstance instance{record->world, resolved.color, {m.metallic, m.roughness, m.normalScale, m.occlusionStrength},
-                                      {m.emissive.r, m.emissive.g, m.emissive.b, m.alphaMode == AlphaMode::Mask ? m.alphaCutoff : -1.f}};
-                BucketFor(u32(meshSlot), key, pipeline, sampler).instances.push_back(instance);
+                BucketFor(u32(meshSlot), key, pipeline, sampler).instances.push_back({record->world, resolved.color});
             });
             for (u32 i = 0; i < types.Count(); ++i) {
                 const TypeInfo& type = *types.At(i);
@@ -869,66 +1040,65 @@ private:
     }
 
     // Writes per-instance data for every (camera, mesh) pair into this
-    // frame's instance stream and returns the draws: opaque buckets first, then
-    // blended instances back to front (merged while consecutive ones share a bucket).
+    // frame's instance stream and returns the draws, per camera: opaque
+    // buckets first, then transparent ones (order-independent, so unsorted).
     void BuildBatches(Instance* out) {
         m_batches.clear();
         u32 written = 0;
         bool warned = false;
-        auto write = [&](u32 camera, const MeshInstance& mesh, Batch& batch) {
-            if (written == kMaxInstancesPerFrame) {
-                if (!warned) WASP_LOG_WARNING("TheForge backend: more than %u mesh instances this frame; rest skipped", kMaxInstancesPerFrame);
-                warned = true;
-                return false;
-            }
-            Instance& inst = out[written++];
-            const Mat4 mvp = m_cameras[camera].viewProj * mesh.world;
-            std::memcpy(inst.mvp, mvp.m, sizeof(inst.mvp));
-            for (int col = 0; col < 3; ++col) {
-                for (int row = 0; row < 3; ++row) inst.world[col * 4 + row] = mesh.world.m[col * 4 + row];
-                inst.world[col * 4 + 3] = mesh.world.m[12 + col];
-            }
-            inst.color[0] = mesh.color.r;
-            inst.color[1] = mesh.color.g;
-            inst.color[2] = mesh.color.b;
-            inst.color[3] = mesh.color.a;
-            std::memcpy(inst.material0, mesh.material0, sizeof(inst.material0));
-            std::memcpy(inst.material1, mesh.material1, sizeof(inst.material1));
-            const Vec3& eye = m_cameras[camera].eye;
-            inst.eye[0] = eye.x, inst.eye[1] = eye.y, inst.eye[2] = eye.z, inst.eye[3] = 1.f;
-            ++batch.instanceCount;
-            return true;
-        };
         for (u32 c = 0; c < m_cameras.size(); ++c) {
-            m_blended.clear();
-            for (u32 p = 0; p < m_bucketCount; ++p) {
-                const Bucket& bucket = m_buckets[p];
-                if (bucket.set == ~0u) continue;
-                if (bucket.pipeline == kBlend || bucket.pipeline == kBlendTwoSided) {
-                    const Vec3& eye = m_cameras[c].eye;
-                    for (u32 i = 0; i < bucket.instances.size(); ++i) {
-                        const f32* w = bucket.instances[i].world.m;
-                        const f32 dx = w[12] - eye.x, dy = w[13] - eye.y, dz = w[14] - eye.z;
-                        m_blended.push_back({dx * dx + dy * dy + dz * dz, p, i});
+            for (int transparent = 0; transparent < 2; ++transparent) {
+                for (u32 p = 0; p < m_bucketCount; ++p) {
+                    const Bucket& bucket = m_buckets[p];
+                    const bool blend = bucket.pipeline == kBlend || bucket.pipeline == kBlendTwoSided;
+                    if (bucket.set == ~0u || blend != (transparent == 1)) continue;
+                    Batch batch{c, bucket.mesh, bucket.set, bucket.pipeline, bucket.sampler, written, 0};
+                    for (const MeshInstance& mesh : bucket.instances) {
+                        if (written == kMaxInstancesPerFrame) {
+                            if (!warned) WASP_LOG_WARNING("TheForge backend: more than %u mesh instances this frame; rest skipped", kMaxInstancesPerFrame);
+                            warned = true;
+                            break;
+                        }
+                        Instance& inst = out[written++];
+                        const Mat4 mvp = m_cameras[c].viewProj * mesh.world;
+                        std::memcpy(inst.mvp, mvp.m, sizeof(inst.mvp));
+                        for (int col = 0; col < 3; ++col) {
+                            for (int row = 0; row < 3; ++row) inst.world[col * 4 + row] = mesh.world.m[col * 4 + row];
+                            inst.world[col * 4 + 3] = mesh.world.m[12 + col];
+                        }
+                        inst.color[0] = mesh.color.r, inst.color[1] = mesh.color.g, inst.color[2] = mesh.color.b, inst.color[3] = mesh.color.a;
+                        const Vec3& eye = m_cameras[c].eye;
+                        inst.eye[0] = eye.x, inst.eye[1] = eye.y, inst.eye[2] = eye.z, inst.eye[3] = 1.f;
+                        ++batch.instanceCount;
                     }
-                    continue;
+                    if (batch.instanceCount) m_batches.push_back(batch);
                 }
-                Batch batch{c, bucket.mesh, bucket.set, bucket.pipeline, bucket.sampler, written, 0};
-                for (const MeshInstance& mesh : bucket.instances)
-                    if (!write(c, mesh, batch)) break;
-                if (batch.instanceCount) m_batches.push_back(batch);
-            }
-            std::stable_sort(m_blended.begin(), m_blended.end(), [](const Blended& a, const Blended& b) { return a.distance2 > b.distance2; });
-            for (usize i = 0; i < m_blended.size();) {
-                const u32 run = m_blended[i].bucket;
-                const Bucket& bucket = m_buckets[run];
-                Batch batch{c, bucket.mesh, bucket.set, bucket.pipeline, bucket.sampler, written, 0};
-                for (; i < m_blended.size() && m_blended[i].bucket == run; ++i)
-                    if (!write(c, bucket.instances[m_blended[i].instance], batch)) break;
-                if (batch.instanceCount) m_batches.push_back(batch);
-                if (written == kMaxInstancesPerFrame) break;
             }
         }
+    }
+
+    void DrawBatch(Cmd* cmd, const Batch& b, Buffer* instances, u32& boundPipeline, u32& boundMaterial, u32& boundSampler, RenderStats& stats) {
+        if (b.pipeline != boundPipeline) {
+            cmdBindPipeline(cmd, m_pipelines[b.pipeline]);
+            boundPipeline = b.pipeline;
+            boundMaterial = boundSampler = ~0u; // rebind the sets with the new pipeline
+        }
+        if (b.sampler != boundSampler) {
+            cmdBindDescriptorSet(cmd, b.sampler, m_samplerSet);
+            boundSampler = b.sampler;
+        }
+        if (b.material != boundMaterial) {
+            cmdBindDescriptorSet(cmd, b.material, m_materialSet);
+            boundMaterial = b.material;
+        }
+        const GpuMesh& mesh = m_meshes[b.mesh];
+        Buffer* streams[2] = {mesh.vertexBuffer, instances};
+        const u32 strides[2] = {sizeof(MeshVertex), sizeof(Instance)};
+        const u64 offsets[2] = {0, u64(b.firstInstance) * sizeof(Instance)};
+        cmdBindVertexBuffer(cmd, 2, streams, strides, offsets);
+        cmdBindIndexBuffer(cmd, mesh.indexBuffer, INDEX_TYPE_UINT32, 0);
+        cmdDrawIndexedInstanced(cmd, mesh.indexCount, 0, b.instanceCount, 0, 0);
+        ++stats.drawCalls;
     }
 
     void Draw(RenderStats& stats) {
@@ -974,30 +1144,50 @@ private:
             cmdSetScissor(cmd, 0, 0, target->mWidth, target->mHeight);
 
             u32 boundPipeline = ~0u, boundMaterial = ~0u, boundSampler = ~0u;
-            for (; batch < m_batches.size() && m_batches[batch].camera == pass; ++batch) {
-                const Batch& b = m_batches[batch];
-                if (b.pipeline != boundPipeline) {
-                    cmdBindPipeline(cmd, m_pipelines[b.pipeline]);
-                    boundPipeline = b.pipeline;
-                    boundMaterial = boundSampler = ~0u; // rebind the sets with the new pipeline
-                }
-                if (b.sampler != boundSampler) {
-                    cmdBindDescriptorSet(cmd, b.sampler, m_samplerSet);
-                    boundSampler = b.sampler;
-                }
-                if (b.material != boundMaterial) {
-                    cmdBindDescriptorSet(cmd, b.material, m_materialSet);
-                    boundMaterial = b.material;
-                }
-                const GpuMesh& mesh = m_meshes[b.mesh];
-                Buffer* streams[2] = {mesh.vertexBuffer, instances};
-                const u32 strides[2] = {sizeof(MeshVertex), sizeof(Instance)};
-                const u64 offsets[2] = {0, u64(b.firstInstance) * sizeof(Instance)};
-                cmdBindVertexBuffer(cmd, 2, streams, strides, offsets);
-                cmdBindIndexBuffer(cmd, mesh.indexBuffer, INDEX_TYPE_UINT32, 0);
-                cmdDrawIndexedInstanced(cmd, mesh.indexCount, 0, b.instanceCount, 0, 0);
-                ++stats.drawCalls;
-            }
+            auto isBlend = [&](usize i) { return m_batches[i].pipeline == kBlend || m_batches[i].pipeline == kBlendTwoSided; };
+            for (; batch < m_batches.size() && m_batches[batch].camera == pass && !isBlend(batch); ++batch)
+                DrawBatch(cmd, m_batches[batch], instances, boundPipeline, boundMaterial, boundSampler, stats);
+            cmdBindRenderTargets(cmd, nullptr);
+            if (batch == m_batches.size() || m_batches[batch].camera != pass) continue;
+
+            // Transparent surfaces: accumulate into the OIT targets, depth-tested against the opaque depth.
+            RenderTargetBarrier toTarget[2] = {Transition(m_oitAccum, RESOURCE_STATE_SHADER_RESOURCE, RESOURCE_STATE_RENDER_TARGET),
+                                               Transition(m_oitReveal, RESOURCE_STATE_SHADER_RESOURCE, RESOURCE_STATE_RENDER_TARGET)};
+            cmdResourceBarrier(cmd, 0, nullptr, 0, nullptr, 2, toTarget);
+            BindRenderTargetsDesc oit = {};
+            oit.mRenderTargetCount = 2;
+            oit.mRenderTargets[0].pRenderTarget = m_oitAccum;
+            oit.mRenderTargets[0].mLoadAction = LOAD_ACTION_CLEAR;
+            oit.mRenderTargets[0].mOverrideClearValue = 1;
+            oit.mRenderTargets[1].pRenderTarget = m_oitReveal;
+            oit.mRenderTargets[1].mLoadAction = LOAD_ACTION_CLEAR;
+            oit.mRenderTargets[1].mOverrideClearValue = 1;
+            oit.mRenderTargets[1].mClearValue.r = 1.f;
+            oit.mDepthStencil.pDepthStencil = m_depth;
+            oit.mDepthStencil.mLoadAction = LOAD_ACTION_LOAD;
+            cmdBindRenderTargets(cmd, &oit);
+            cmdSetViewport(cmd, 0.f, 0.f, f32(target->mWidth), f32(target->mHeight), 0.f, 1.f);
+            cmdSetScissor(cmd, 0, 0, target->mWidth, target->mHeight);
+            boundPipeline = boundMaterial = boundSampler = ~0u;
+            for (; batch < m_batches.size() && m_batches[batch].camera == pass; ++batch)
+                DrawBatch(cmd, m_batches[batch], instances, boundPipeline, boundMaterial, boundSampler, stats);
+            cmdBindRenderTargets(cmd, nullptr);
+            RenderTargetBarrier toRead[2] = {Transition(m_oitAccum, RESOURCE_STATE_RENDER_TARGET, RESOURCE_STATE_SHADER_RESOURCE),
+                                             Transition(m_oitReveal, RESOURCE_STATE_RENDER_TARGET, RESOURCE_STATE_SHADER_RESOURCE)};
+            cmdResourceBarrier(cmd, 0, nullptr, 0, nullptr, 2, toRead);
+
+            // Composite over the opaque image.
+            BindRenderTargetsDesc over = {};
+            over.mRenderTargetCount = 1;
+            over.mRenderTargets[0].pRenderTarget = target;
+            over.mRenderTargets[0].mLoadAction = LOAD_ACTION_LOAD;
+            cmdBindRenderTargets(cmd, &over);
+            cmdSetViewport(cmd, 0.f, 0.f, f32(target->mWidth), f32(target->mHeight), 0.f, 1.f);
+            cmdSetScissor(cmd, 0, 0, target->mWidth, target->mHeight);
+            cmdBindPipeline(cmd, m_compositePipeline);
+            cmdBindDescriptorSet(cmd, 0, m_oitSet);
+            cmdDraw(cmd, 3, 0);
+            ++stats.drawCalls;
             cmdBindRenderTargets(cmd, nullptr);
         }
 
@@ -1034,8 +1224,6 @@ private:
     struct MeshInstance {
         Mat4 world;
         Color color;
-        f32 material0[4];
-        f32 material1[4];
     };
 
     Engine* m_engine = nullptr;
@@ -1047,10 +1235,14 @@ private:
     GpuCmdRing m_cmdRing = {};
     Semaphore* m_imageAcquired = nullptr;
     Shader* m_meshShader = nullptr;
+    Shader* m_oitShader = nullptr;       // mesh vertex + transparency fragment
+    Shader* m_compositeShader = nullptr; // fullscreen + OIT resolve
+    Buffer* m_materialConstants = nullptr; // kMaxMaterialSets slots, persistently mapped
     std::vector<GpuMesh> m_meshes;       // indexed by MeshHandle::index
     std::vector<RetiredMesh> m_retired;
     std::array<std::vector<GpuTexture>, 2> m_textures; // [linear, sRGB], indexed by TextureHandle::index
     bool m_warnedTextureLimit = false;
+    bool m_warnedTextureFormat = false;
     std::array<Sampler*, kSamplerKeys> m_samplers{};
     DescriptorSet* m_materialSet = nullptr; // kMaxMaterialSets PerBatch sets
     DescriptorSet* m_samplerSet = nullptr;  // kSamplerKeys Persistent sets, one sampler each
@@ -1068,6 +1260,10 @@ private:
     u32 m_height = 0;
     SwapChain* m_swapChain = nullptr;
     RenderTarget* m_depth = nullptr;
+    RenderTarget* m_oitAccum = nullptr;
+    RenderTarget* m_oitReveal = nullptr;
+    DescriptorSet* m_oitSet = nullptr; // PerFrame: the two OIT targets
+    Pipeline* m_compositePipeline = nullptr;
     std::array<Pipeline*, kPipelineCount> m_pipelines{};
 
     // per-frame scratch, kept to avoid reallocations
@@ -1108,12 +1304,6 @@ private:
     std::vector<Bucket> m_buckets;
     u32 m_bucketCount = 0;
     std::unordered_map<BucketKey, u32, BucketKeyHash> m_bucketIndex;
-    struct Blended {
-        f32 distance2;
-        u32 bucket;
-        u32 instance;
-    };
-    std::vector<Blended> m_blended;
     std::vector<Batch> m_batches;
 
     RenderStats m_stats;

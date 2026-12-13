@@ -5,6 +5,24 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- GPU block-compressed textures and Basis Universal (ADR 0024):
+  - `TextureFormat` (BC1/3/4/5/7, ETC2/EAC, ASTC 4x4) on `TextureAsset`.
+  - KTX2 block formats are kept as blocks.
+  - Basis Universal KTX2 (ETC1S, UASTC) is transcoded to the best format the
+    GPU samples (`SetGpuTextureFormats`), else to RGBA8.
+  - CPU decoding of BC/ASTC blocks the GPU cannot read.
+  - Cooking keeps Basis sources encoded.
+  - New submodule `ThirdParty/basis_universal` (v2.50, Apache-2.0). The
+    sample's pyramid uses a UASTC texture.
+- Order-independent transparency (ADR 0025): blended objects use weighted
+  blended OIT with a composite pass instead of back-to-front sorting.
+- Texture transforms and a second UV set (ADR 0025):
+  - `TextureTransform` per material map.
+  - Import of `KHR_texture_transform` and glTF `TEXCOORD_1`.
+  - `.wmat` keys `<map>TextureTransform` and `<map>TextureUvSet`.
+  - `MeshVertex::uv1`.
+  - Material constants move to per-material constant buffers.
+- C ABI (API v1, additive): `wasp_resources_cook`.
 - Asset cooking (ADR 0023): `CookContent` (`<Wasp3D/Resources/Cook.h>`) and
   the `WaspCook` tool (`Tools/`, `WASP_BUILD_TOOLS`) write a shipping content
   folder: a decoded blob per resource (every kind, every glTF part), a
@@ -15,15 +33,15 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
   model (metallic, roughness, normal, occlusion and emissive maps, alpha
   modes, double-sided, sampler settings); new `.wmat` keys; full glTF
   material import (with `KHR_materials_emissive_strength`, samplers, and the
-  plain source of `KHR_texture_basisu` textures). `MeshVertex` gains tangents
+  plain source of `KHR_texture_basisu` textures, now the Basis source). `MeshVertex` gains tangents
   (glTF TANGENT, or computed). `builtin:normal`.
 - TheForge renderer: per-pixel GGX lighting, normal mapping, alpha mask and
-  blend (sorted back to front), double-sided materials, per-material samplers,
+  blend (now order-independent), double-sided materials, per-material samplers,
   sRGB/linear texture views. `HelloWaspWindow` shows a KTX2 normal-mapped
   floor, a metal cube and a glass ball.
 - KTX2 textures (ADR 0021): own reader, 8-bit formats, zstd supercompression
   via TheForge's bundled zstd (compiled into non-TheForge builds too). Basis
-  Universal and block-compressed formats are refused with a message.
+  Universal and block-compressed formats are now supported (see above).
 - glTF materials and textures (ADR 0020): `#material=K` and `#image=I`
   resources (base color factor and texture; images embedded in the file or
   external), `#mesh=M&primitive=P` meshes; glTF prefabs give every primitive
@@ -122,6 +140,10 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
   `WASP_BUILD_SHARED` (static Wasp3D + plugins), `WASP_SCRIPT_PLUGIN_ENTRY` macro,
   `ios-xcode` and `android-arm64` presets, ADR 0005, platform matrix docs.
 ### Changed
+- Fragment paths are canonicalized (key order mesh, primitive, material,
+  image, plain numbers), so cooked glTF parts are found with any spelling.
+- Cooked asset format version 2 (uv1, texture transforms, texture formats).
+  `MeshVertex` is 56 bytes.
 - `MeshObject::material` is used: material color multiplies the object color.
   `HelloWaspWindow` shows a striped TGA pyramid and a checker ground.
 - TheForge backend draws any mesh resource (uploaded on first use, re-uploaded

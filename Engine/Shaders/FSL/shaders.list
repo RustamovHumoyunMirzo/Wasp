@@ -18,3 +18,15 @@
 #frag wasp_mesh.frag
 #include "Mesh.frag.fsl"
 #end
+
+#frag wasp_mesh_oit.frag
+#include "MeshOit.frag.fsl"
+#end
+
+#vert wasp_fullscreen.vert
+#include "Fullscreen.vert.fsl"
+#end
+
+#frag wasp_oit_composite.frag
+#include "OitComposite.frag.fsl"
+#end

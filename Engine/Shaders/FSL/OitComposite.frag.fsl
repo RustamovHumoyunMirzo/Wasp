@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 The Wasp Authors
+//
+// Resolves the transparency targets over the opaque image
+// (blend SRC_ALPHA, ONE_MINUS_SRC_ALPHA).
+#include "MaterialData.h.fsl"
+#include "Wasp.srt.h"
+
+STRUCT(VSOutput)
+{
+    DATA(float4, Position, SV_Position);
+};
+
+ROOT_SIGNATURE(DefaultRootSignature)
+float4 PS_MAIN(VSOutput In)
+{
+    INIT_MAIN;
+    uint2 pixel = uint2(In.Position.xy);
+    float reveal = LoadTex2D(gOitReveal, NO_SAMPLER, pixel, 0).r;
+    if (reveal >= 0.9999f)
+        discard; // nothing transparent here
+    float4 accum = LoadTex2D(gOitAccum, NO_SAMPLER, pixel, 0);
+    float3 average = accum.rgb / clamp(accum.a, 1e-4f, 5e4f);
+    RETURN(float4(average, 1.0f - reveal));
+}

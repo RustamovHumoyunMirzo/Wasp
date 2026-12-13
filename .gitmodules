@@ -2,3 +2,7 @@
 	path = ThirdParty/TheForge
 	url = https://github.com/ConfettiFX/The-Forge.git
 	shallow = true
+[submodule "ThirdParty/basis_universal"]
+	path = ThirdParty/basis_universal
+	url = https://github.com/BinomialLLC/basis_universal
+	shallow = true

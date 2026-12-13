@@ -48,8 +48,9 @@ bool MakeBuiltinTexture(std::string_view name, TextureAsset& out) {
 }
 
 void GenerateMips(TextureAsset& texture) {
-    texture.mips.resize(1);
+    // Continue the chain from the last level present.
     u32 w = texture.width, h = texture.height;
+    for (usize level = 1; level < texture.mips.size(); ++level) w = std::max(1u, w / 2), h = std::max(1u, h / 2);
     while (w > 1 || h > 1) {
         const std::vector<u8>& src = texture.mips.back();
         const u32 nw = std::max(1u, w / 2), nh = std::max(1u, h / 2);

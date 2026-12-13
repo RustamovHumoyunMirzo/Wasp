@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Wasp Authors
 #pragma once
-// KTX 2.0 textures (our own reader, ADR 0021): 2D images in 8-bit formats
-// (R, RG, RGB, RGBA, BGRA; UNORM or SRGB), stored plain or zstd-supercompressed
-// (zstd: the copy bundled with TheForge). Mip levels in the file are used;
-// missing ones are generated. Basis Universal (BasisLZ, UASTC) and GPU block
-// formats (BCn, ETC2, ASTC) are refused with a message.
+// KTX 2.0 textures (our own reader, ADR 0021, 0024): 2D images in 8-bit
+// formats (R, RG, RGB, RGBA, BGRA; UNORM or SRGB) stored plain or
+// zstd-supercompressed (the zstd bundled with TheForge), become RGBA8 with a
+// full mip chain. Block formats (BC1/3/4/5/7, ETC2/EAC, ASTC 4x4) keep their
+// blocks and the levels in the file. Basis Universal (ETC1S/BasisLZ, UASTC)
+// and other ASTC block sizes are kept encoded (TextureFormat::Ktx2Encoded) for
+// FinishTexture to transcode.
 #include <Wasp3D/Core/Result.h>
 #include <Wasp3D/Resources/ResourceManager.h>
 

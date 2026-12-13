@@ -58,39 +58,58 @@ Build/ninja-debug/bin/WaspCook Content Build/ShipContent [--plugins <dir>] [--mo
 
 `SetContentDirectory` reads the manifest when there is one
 (`HasCookedContent()`): listed resources load from their blobs, anything else
-from its file, with the same paths, handles and `Reload`. glTF parts must use
-the canonical fragment spelling (`#mesh=M&primitive=P`) to be found.
-`ResourceManager::CookResource(kind, path, blob)` cooks one resource.
+from its file, with the same paths, handles and `Reload`. Fragments are
+canonicalized when paths are normalized: keys in the order mesh, primitive,
+material, image, with plain numbers. So `#primitive=00&mesh=0` finds the
+blob cooked for `#mesh=0&primitive=0`. Basis Universal textures are cooked
+encoded and transcoded when they load.
+`ResourceManager::CookResource(kind, path, blob)` cooks one resource. C ABI:
+`wasp_resources_cook`.
 
 ## Formats
 
 - **OBJ**: `v`, `vt`, `vn`, `f` (polygons fan-triangulated, negative indices
   allowed). Faces without normals get flat normals; v is flipped to top-down
   UVs. Other statements are ignored. Data: `MeshAsset` (`MeshVertex {position,
-  normal, uv, tangent}`, `u32` indices, counter-clockwise front faces, bounds).
+  normal, uv, tangent, uv1}`, `u32` indices, counter-clockwise front faces,
+  bounds; `uv1` is a copy of `uv` unless the source has a second set).
   Tangents (xyz + handedness in w) are computed from UVs for every mesh source.
 - **glTF 2.0** (own importer, [ADR 0018](../Decisions/0018-own-gltf-importer.md)):
   `.gltf` with base64 `data:` URIs or external buffers (resolved next to the
   file, inside the content directory), and `.glb`. Without a fragment, every triangle primitive in
   the default scene is baked into one mesh with its node transforms. NORMAL,
-  TANGENT and TEXCOORD_0 are optional (flat normals and computed tangents
-  otherwise). Materials: the full metallic-roughness model (see Material
-  below), `KHR_materials_emissive_strength`, and the sampler of the first
-  texture that has one; textures on a second UV set are ignored, and
-  `KHR_texture_basisu` textures use their plain `source`. Not supported:
-  texture transforms, skins, morph targets, animation, sparse accessors and
-  required extensions (Draco, meshopt).
+  TANGENT, TEXCOORD_0 and TEXCOORD_1 are optional (flat normals and computed
+  tangents otherwise). Materials: the full metallic-roughness model (see
+  Material below), `KHR_materials_emissive_strength`,
+  `KHR_texture_transform`, and the sampler of the first texture that has one.
+  Textures read UV set 0 or 1 (a texture on a later set is left out).
+  `KHR_texture_basisu` sources are preferred over the plain `source`. Not
+  supported: skins, morph targets, animation, sparse accessors and required
+  extensions (Draco, meshopt).
 - **Prefab** (`.wprefab`, `.gltf`, `.glb`): flattened `PrefabAsset`, see
   [Prefabs](Prefabs.md).
 - **TGA** (own decoder): true-color 24/32-bit and 8-bit grayscale, uncompressed
   or RLE, any origin. **PNG / JPEG**: through TheForge's bundled `stb_image`
   ([ADR 0016](../Decisions/0016-stb-image-for-png-jpeg.md)). Images are at most
   16384 pixels per side, checked from the header before decoding. **KTX2**
-  (own reader, [ADR 0021](../Decisions/0021-ktx2-with-zstd.md)): 2D, 8-bit
-  R/RG/RGB/RGBA/BGRA, UNORM or sRGB, no supercompression or zstd; mip levels
-  in the file are used and missing ones generated. Basis Universal and
-  BC/ETC2/ASTC block formats are refused with a message. Data: `TextureAsset`
-  (RGBA8, sRGB unless a KTX2 file says UNORM, a full box-filtered mip chain).
+  (own reader, [ADR 0021](../Decisions/0021-ktx2-with-zstd.md), 2D only):
+  - 8-bit R/RG/RGB/RGBA/BGRA, UNORM or sRGB, plain or zstd: RGBA8, with
+    missing mip levels generated.
+  - Block formats BC1/3/4/5/7, ETC2 RGB/RGBA, EAC R11/RG11 and ASTC 4x4 keep
+    their blocks and levels.
+  - Basis Universal (ETC1S/BasisLZ, UASTC) and other ASTC block sizes are
+    transcoded at load to the best format the GPU samples: BC7, ASTC 4x4,
+    ETC2, BC3/BC1, else RGBA8
+    ([ADR 0024](../Decisions/0024-basis-universal-and-block-formats.md)).
+
+  The renderer reports the formats it samples
+  (`ResourceManager::SetGpuTextureFormats`; the Null renderer reports RGBA8
+  only). A block format the GPU cannot read, or whose size is not a multiple
+  of 4, is decoded to RGBA8; ETC2/EAC cannot be, and fails to load.
+
+  Data: `TextureAsset`: `format`, sRGB unless the file says UNORM (BC4/BC5/EAC
+  are always linear), and levels. RGBA8 always has a full box-filtered mip
+  chain.
   `builtin:white`, `builtin:checker`, `builtin:normal` (flat normal map).
 - **Material** (`.wmat`):
 
@@ -112,7 +131,13 @@ the canonical fragment spelling (`#mesh=M&primitive=P`) to be found.
   doubleSided false
   filter linear                  # linear | nearest (min and mag); mipFilter too
   wrap repeat                    # repeat | clamp | mirror; or wrapU / wrapV
+  baseTextureTransform 0 0 2 2 90  # offsetU offsetV scaleU scaleV rotationDegrees
+  normalTextureUvSet 1           # 0 (default) or 1; any map: base, metallicRoughness,
+                                 # normal, occlusion, emissive
   ```
+
+  Transforms follow `KHR_texture_transform`: uv' = offset + R(rotation) *
+  (scale * uv), with R = [cos sin; -sin cos].
 
   Color textures (base, emissive) are sampled as sRGB, the others as linear
   ([ADR 0022](../Decisions/0022-pbr-materials.md)). `#` starts a comment, and
@@ -147,5 +172,4 @@ headless runs report bad ones.
 
 Compressed audio and streaming (with the audio system); kerning, shaping and
 SDF text (with the GUI system); materials as reflected, inspectable objects;
-texture transforms and second UV sets; GPU block-compressed textures and
-Basis Universal; incremental cooking and packed archives.
+HDR, array and cube textures; incremental cooking and packed archives.

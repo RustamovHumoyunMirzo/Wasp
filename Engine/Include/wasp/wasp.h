@@ -263,6 +263,17 @@ WASP_C_API WaspResult wasp_resources_audio_clip_info(WaspEngine* engine, const c
  * Fonts have no default: an empty path fails. */
 WASP_C_API WaspResult wasp_resources_measure_text(WaspEngine* engine, const char* fontPath, const char* text,
                                                   float pixelHeight, float* outWidth);
+/* Cooks the content folder 'sourceDirectory' into 'outputDirectory' (which must
+ * not contain it or be inside it) for shipping, as the WaspCook tool does
+ * (ADR 0023): decoded resource blobs, cooked.manifest, binary scenes, other
+ * files copied. Scenes need the engine's types and behaviors (game modules,
+ * script plugins); script files of registered languages are loaded first. The
+ * engine's content directory and loading mode are restored afterwards. A file
+ * that fails does not stop the others: the result is then an error,
+ * wasp_last_error() names the first failure, and *outErrorCount counts them.
+ * Any out pointer may be NULL. */
+WASP_C_API WaspResult wasp_resources_cook(WaspEngine* engine, const char* sourceDirectory, const char* outputDirectory,
+                                          uint32_t* outResourceCount, uint32_t* outSceneCount, uint32_t* outErrorCount);
 
 /* ------------------------------------------------------------------------- */
 /* Scenes and objects                                                        */

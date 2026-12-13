@@ -127,20 +127,38 @@ Per frame, straight from the typed pools (TBA, no component lookups):
    Meshes and textures upload on first use and again after `Reload`. Objects
    whose mesh is still loading or failed draw nothing; maps still loading use
    the default (white, or a flat normal map).
-3. One instanced draw per (camera, mesh, material textures, sampler,
-   pipeline). Textures keep one GPU copy per color space in use (color maps
-   sRGB, data maps linear). Each distinct set of five maps gets a `PerBatch`
-   descriptor set, each `SamplerSettings` value a `Persistent` set
-   (`Engine/Shaders/FSL/Wasp.srt.h`); the caches flush, after waiting for the
-   GPU, when full or when a texture is replaced. Per-instance data (clip
-   transform, world transform, color, material numbers, camera position) goes
-   into a persistently mapped vertex stream, 176 bytes per instance, up to
-   16384 instances per frame. The vertex layout uses all 15 attributes
-   TheForge allows.
-4. Four pipelines: opaque or blended, back-face culled or double-sided.
-   Opaque and alpha-masked objects (`clip()` below the cutoff) draw first;
-   blended ones follow, sorted back to front per camera, without depth writes.
-5. Per-pixel lighting in `Mesh.frag.fsl`: Cook-Torrance GGX specular,
+3. One instanced draw per (camera, mesh, material, sampler, pipeline).
+   - Textures keep one GPU copy per color space in use (color maps sRGB, data
+     maps linear). They upload in their own format: RGBA8 or a block format
+     the GPU samples. At startup the backend reports those formats to the
+     ResourceManager (`FORMAT_CAP_READ`,
+     [ADR 0024](../Decisions/0024-basis-universal-and-block-formats.md)).
+   - Each distinct material (five maps plus its constants) gets a `PerBatch`
+     descriptor set. The constants (`MaterialData.h.fsl`: factors, plus a UV
+     matrix, offset and UV set per map) are a 256-byte slot of one
+     persistently mapped buffer, bound by range.
+   - Each `SamplerSettings` value gets a `Persistent` set
+     (`Engine/Shaders/FSL/Wasp.srt.h`).
+   - The caches flush, after waiting for the GPU, when full or when a texture
+     is replaced.
+   - Per-instance data (clip transform, world transform, color, camera
+     position) goes into a persistently mapped vertex stream: 144 bytes per
+     instance, up to 16384 instances per frame. The vertex layout uses 14
+     attributes (TheForge allows 15), including a second UV set.
+4. Four mesh pipelines: opaque or transparent, back-face culled or
+   double-sided.
+   - Opaque and alpha-masked objects (`clip()` below the cutoff) draw first.
+   - Blended objects use weighted blended order-independent transparency
+     ([ADR 0025](../Decisions/0025-oit-material-constants-texture-transforms.md)),
+     with no sorting:
+     - they accumulate into an RGBA16F target (weighted premultiplied color)
+       and an R8 target (revealage), depth-tested against the opaque depth
+       without depth writes (`MeshOit.frag.fsl`);
+     - a fullscreen pass (`OitComposite.frag.fsl`) blends the average over the
+       opaque image.
+   - Cameras without transparent objects skip both passes.
+5. Per-pixel lighting (`MeshShading.h.fsl`, shared by both fragment shaders),
+   with texture transforms applied per map: Cook-Torrance GGX specular,
    Lambert diffuse, normal mapping (tangent frame from the vertex tangent),
    occlusion and emissive; one fixed sun and a sky/ground ambient term with an
    analytic environment BRDF, until light objects exist.

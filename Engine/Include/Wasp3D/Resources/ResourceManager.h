@@ -10,7 +10,7 @@
 //   "Meshes/crate.obj"      relative to the content directory, '/' separators;
 //                           absolute paths and ".." that leave it are refused
 //
-// Kinds: MeshAsset (.obj), TextureAsset (.tga .png .jpg), MaterialAsset (.wmat),
+// Kinds: MeshAsset (.obj), TextureAsset (.tga .png .jpg .ktx2), MaterialAsset (.wmat),
 // AudioClipAsset (.wav), FontAsset (.ttf .otf), PrefabAsset (.wprefab .gltf .glb).
 // A path may name a part of a file after '#' (ADR 0020): "Meshes/a.glb#mesh=2"
 // (one glTF mesh), "#mesh=2&primitive=1", "#material=0", "#image=3".
@@ -32,12 +32,41 @@
 
 namespace wasp {
 
-// RGBA8, rows top to bottom, tightly packed; mips[0] is full size, each next
-// level halves (at least 1) down to 1x1.
+// How a texture's levels are stored (ADR 0024). RGBA8 is 4 bytes per pixel;
+// the block formats store 4x4 pixel blocks of 8 or 16 bytes, rows of blocks
+// top to bottom. Ktx2Encoded never reaches a renderer: mips[0] holds a KTX2
+// file (Basis Universal ETC1S/UASTC, or ASTC other than 4x4) that loading
+// transcodes into a format the GPU reads; it exists so cooking can keep the
+// compact source.
+enum class TextureFormat : u8 {
+    RGBA8,
+    BC1,       // RGB (8 bytes per block)
+    BC3,       // RGBA (16)
+    BC4,       // R (8), always linear
+    BC5,       // RG (16), always linear
+    BC7,       // RGBA (16)
+    ETC2_RGB,  // RGB (8)
+    ETC2_RGBA, // RGBA (16)
+    EAC_R11,   // R (8), always linear
+    EAC_RG11,  // RG (16), always linear
+    ASTC_4x4,  // RGBA (16)
+    Ktx2Encoded,
+    Count
+};
+constexpr u32 TextureFormatBit(TextureFormat f) { return 1u << u32(f); }
+WASP_API const char* TextureFormatName(TextureFormat format);
+// Bytes of one level of this size (Ktx2Encoded: 0, its size is the file's).
+WASP_API usize TextureLevelSize(TextureFormat format, u32 width, u32 height);
+
+// Rows top to bottom, tightly packed; mips[0] is full size, each next level
+// halves (at least 1). RGBA8 textures always have the full chain down to 1x1;
+// block-compressed ones have the levels their file holds, and sizes that are
+// multiples of 4 (other sizes are decoded to RGBA8 at load).
 struct TextureAsset {
     u32 width = 0;
     u32 height = 0;
     bool srgb = true; // color data; false for data textures (normal maps, masks)
+    TextureFormat format = TextureFormat::RGBA8;
     std::vector<std::vector<u8>> mips;
 };
 
@@ -45,7 +74,7 @@ struct TextureAsset {
 enum class AlphaMode : u8 {
     Opaque, // alpha ignored
     Mask,   // pixels with alpha < alphaCutoff are discarded
-    Blend,  // blended over what is behind, drawn back to front after opaque objects
+    Blend,  // blended over what is behind (order-independent, after opaque objects)
 };
 enum class TextureFilter : u8 { Linear, Nearest };
 enum class TextureWrap : u8 { Repeat, Clamp, Mirror };
@@ -57,6 +86,17 @@ struct SamplerSettings {
     TextureWrap wrapU = TextureWrap::Repeat;
     TextureWrap wrapV = TextureWrap::Repeat;
     friend bool operator==(const SamplerSettings&, const SamplerSettings&) = default;
+};
+
+// Where a material map is read (glTF's KHR_texture_transform):
+//   uv' = offset + R(rotation) * (scale * uv), R = [cos sin; -sin cos],
+// with uv from UV set 'uvSet' (0: MeshVertex::uv, 1: MeshVertex::uv1).
+struct TextureTransform {
+    f32 offset[2] = {0.f, 0.f};
+    f32 scale[2] = {1.f, 1.f};
+    f32 rotation = 0.f; // radians
+    u8 uvSet = 0;
+    friend bool operator==(const TextureTransform&, const TextureTransform&) = default;
 };
 
 // Metallic-roughness PBR material (glTF's model). Text file (.wmat) or a glTF
@@ -77,6 +117,8 @@ struct MaterialAsset {
     f32 alphaCutoff = 0.5f;              // AlphaMode::Mask only
     bool doubleSided = false;            // no back-face culling; back faces lit as front faces
     SamplerSettings sampler;
+    // Per map, in the order base, metallic-roughness, normal, occlusion, emissive.
+    TextureTransform baseTransform, metallicRoughnessTransform, normalTransform, occlusionTransform, emissiveTransform;
 };
 
 // PCM audio, decoded once at load: 32-bit float samples in [-1, 1],
@@ -163,6 +205,15 @@ public:
     // lists load from their cooked blobs; anything else loads from its file.
     void SetContentDirectory(std::string_view utf8Directory);
     bool HasCookedContent() const { return m_cooked != nullptr; }
+
+    // The texture formats the renderer samples (TextureFormatBit mask; RGBA8 is
+    // always included). Textures load in one of these: Basis Universal files
+    // are transcoded to the best of them (BC7, ASTC 4x4, ETC2, BC3/BC1, then
+    // RGBA8), block-compressed files the GPU cannot read are decoded to RGBA8
+    // (ETC2/EAC cannot be, and fail). Set by the renderer at startup; affects
+    // textures loaded afterwards. Default: RGBA8 only.
+    void SetGpuTextureFormats(u32 mask);
+    u32 GpuTextureFormats() const { return m_gpuTextureFormats; }
     const std::string& ContentDirectory() const { return m_contentDirectory; }
     // Off: Request() loads synchronously (deterministic tools and tests).
     void SetAsyncLoading(bool enabled) { m_async = enabled; }
@@ -258,6 +309,7 @@ private:
 
     std::string m_contentDirectory;
     std::shared_ptr<const CookedContentIndex> m_cooked; // null: no cooked content
+    u32 m_gpuTextureFormats = TextureFormatBit(TextureFormat::RGBA8);
     bool m_async = true;
     std::unique_ptr<Pool[]> m_pools;
     std::unique_ptr<Loader> m_loader;

@@ -50,6 +50,7 @@ with `WASP_BUILD_SHARED=OFF`, and the host registers languages itself.
 | `Docs/` | Architecture, guides, decision records (ADRs), roadmap. Index: `Docs/README.md`. |
 | `cmake/` | Build modules (`WaspOptions`, `WaspCompiler`, `WaspModule`, `WaspTheForge`). |
 | `ThirdParty/TheForge/` | Submodule. **Never edit**; adapt in `cmake/WaspTheForge.cmake` or the backend. |
+| `ThirdParty/basis_universal/` | Submodule (Basis Universal transcoder, v2.50). **Never edit**; built in `Engine/CMakeLists.txt`, used only by `TextureTranscode.cpp`. |
 
 ## Build and test (do this before you say "done")
 

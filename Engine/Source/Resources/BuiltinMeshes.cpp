@@ -20,6 +20,7 @@ void AddQuad(MeshAsset& mesh, const f32 n[3], const f32 u[3], const f32 v[3]) {
         }
         vert.uv[0] = c[0] + 0.5f;
         vert.uv[1] = 0.5f - c[1];
+        vert.uv1[0] = vert.uv[0], vert.uv1[1] = vert.uv[1];
         mesh.vertices.push_back(vert);
     }
     for (u32 i : {0u, 1u, 2u, 0u, 2u, 3u}) mesh.indices.push_back(base + i);
@@ -48,8 +49,8 @@ void MakeSphere(MeshAsset& mesh, u32 slices = 32, u32 stacks = 16) {
         for (u32 slice = 0; slice <= slices; ++slice) {
             const f32 theta = 2.f * pi * f32(slice) / f32(slices);
             const f32 n[3] = {std::sin(phi) * std::cos(theta), std::cos(phi), -std::sin(phi) * std::sin(theta)};
-            mesh.vertices.push_back({{n[0] * 0.5f, n[1] * 0.5f, n[2] * 0.5f}, {n[0], n[1], n[2]},
-                                     {f32(slice) / f32(slices), f32(stack) / f32(stacks)}, {1.f, 0.f, 0.f, 1.f}}); // tangents computed below
+            const f32 u = f32(slice) / f32(slices), v = f32(stack) / f32(stacks);
+            mesh.vertices.push_back({{n[0] * 0.5f, n[1] * 0.5f, n[2] * 0.5f}, {n[0], n[1], n[2]}, {u, v}, {1.f, 0.f, 0.f, 1.f}, {u, v}}); // tangents computed below
         }
     }
     const u32 row = slices + 1;

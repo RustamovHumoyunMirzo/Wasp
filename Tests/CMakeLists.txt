@@ -16,6 +16,7 @@ wasp_add_test(WaspTests SOURCES
     TestGltf.cpp
     TestPrefabs.cpp
     TestMaterials.cpp
+    BasisTestData.h
     TestCook.cpp)
 
 # Native game module used by TestGameModules.cpp: loaded from the bin folder in

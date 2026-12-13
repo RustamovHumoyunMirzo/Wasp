@@ -21,7 +21,8 @@ Result ParseTga(std::string_view data, TextureAsset& out, std::string& error);
 // PNG and JPEG through stb_image (ADR 0016). Thread-safe (serialized internally).
 Result ParseImage(std::string_view data, TextureAsset& out, std::string& error);
 
-// Fills out.mips[1..] from out.mips[0] (2x2 box filter, odd edges clamped).
+// Completes an RGBA8 chain down to 1x1 from its last level (2x2 box filter,
+// odd edges clamped).
 void GenerateMips(TextureAsset& texture);
 
 } // namespace wasp

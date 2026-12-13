@@ -5,6 +5,7 @@
 // errors become WaspResult + wasp_last_error().
 #include <Wasp3D/Core/Log.h>
 #include <Wasp3D/Prefab/Prefab.h>
+#include <Wasp3D/Resources/Cook.h>
 #include <Wasp3D/Runtime/Engine.h>
 #include <Wasp3D/Scene/Scene.h>
 #include <Wasp3D/Serialization/SceneBinary.h>
@@ -153,6 +154,17 @@ uint32_t wasp_resources_pending_count(const WaspEngine* engine) { return engine 
 
 void wasp_resources_wait_all(WaspEngine* engine) {
     if (engine) FromC(engine)->Resources().WaitForAll();
+}
+
+WaspResult wasp_resources_cook(WaspEngine* engine, const char* sourceDirectory, const char* outputDirectory, uint32_t* outResourceCount,
+                               uint32_t* outSceneCount, uint32_t* outErrorCount) {
+    WASP_CHECK_ARG(engine && sourceDirectory && outputDirectory);
+    CookReport report;
+    const Result r = CookContent(*FromC(engine), sourceDirectory, outputDirectory, report);
+    if (outResourceCount) *outResourceCount = report.resources;
+    if (outSceneCount) *outSceneCount = report.scenes;
+    if (outErrorCount) *outErrorCount = u32(report.errors.size());
+    return Report(r);
 }
 
 WaspResult wasp_resources_audio_clip_info(WaspEngine* engine, const char* path, uint32_t* outSampleRate, uint32_t* outChannels,

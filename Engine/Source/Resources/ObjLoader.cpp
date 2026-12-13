@@ -151,6 +151,7 @@ Result ParseObj(std::string_view text, MeshAsset& out, std::string& error) {
                         vert.uv[0] = uvs[usize(face[i].vt)][0];
                         vert.uv[1] = 1.f - uvs[usize(face[i].vt)][1]; // OBJ is bottom-up, Wasp top-down
                     }
+                    vert.uv1[0] = vert.uv[0], vert.uv1[1] = vert.uv[1];
                     if (out.vertices.size() >= 0xffffffffu) return fail("too many vertices");
                     index = u32(out.vertices.size());
                     out.vertices.push_back(vert);

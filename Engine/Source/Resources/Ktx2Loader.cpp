@@ -38,6 +38,26 @@ constexpr Format kFormats[] = {
     {44, 4, false, true},  {50, 4, true, true},   // B8G8R8A8
 };
 
+// Block-compressed VkFormats kept as blocks (sRGB from the format; BC4/BC5/EAC always linear).
+struct BlockFormat {
+    u32 vkFormat;
+    TextureFormat format;
+    bool srgb;
+};
+constexpr BlockFormat kBlockFormats[] = {
+    {131, TextureFormat::BC1, false},       {132, TextureFormat::BC1, true},  // BC1 RGB
+    {133, TextureFormat::BC1, false},       {134, TextureFormat::BC1, true},  // BC1 RGBA (punch-through)
+    {137, TextureFormat::BC3, false},       {138, TextureFormat::BC3, true},
+    {139, TextureFormat::BC4, false},       {141, TextureFormat::BC5, false},
+    {145, TextureFormat::BC7, false},       {146, TextureFormat::BC7, true},
+    {147, TextureFormat::ETC2_RGB, false},  {148, TextureFormat::ETC2_RGB, true},
+    {151, TextureFormat::ETC2_RGBA, false}, {152, TextureFormat::ETC2_RGBA, true},
+    {153, TextureFormat::EAC_R11, false},   {155, TextureFormat::EAC_RG11, false},
+    {157, TextureFormat::ASTC_4x4, false},  {158, TextureFormat::ASTC_4x4, true},
+};
+// ASTC LDR block sizes other than 4x4 (UNORM/SRGB pairs): transcoded at load.
+bool IsOtherAstcLdr(u32 vkFormat) { return vkFormat >= 159 && vkFormat <= 184; }
+
 Result Fail(std::string& error, std::string message) {
     error = "KTX2: " + std::move(message);
     return {ErrorCode::InvalidArgument, error.c_str()};
@@ -63,14 +83,33 @@ Result ParseKtx2(std::string_view data, TextureAsset& out, std::string& error) {
     const u32 vkFormat = Le32(h + 12);
     const u32 width = Le32(h + 20), height = Le32(h + 24), depth = Le32(h + 28);
     const u32 layers = Le32(h + 32), faces = Le32(h + 36), levelCount = Le32(h + 40), scheme = Le32(h + 44);
-    if (scheme == 1) return Fail(error, "BasisLZ (ETC1S) supercompression needs a Basis Universal transcoder, which Wasp does not include");
-    if (scheme != 0 && scheme != 2) return Fail(error, "unsupported supercompression scheme " + std::to_string(scheme) + " (supported: none, zstd)");
+    if (scheme > 2) return Fail(error, "unsupported supercompression scheme " + std::to_string(scheme) + " (supported: none, BasisLZ, zstd)");
+    if (depth > 1 || layers > 1 || faces != 1) return Fail(error, "only 2D textures are supported (no arrays, cube maps or 3D)");
+    if (width == 0 || height == 0 || width > kMaxSize || height > kMaxSize) return Fail(error, "bad image size (max " + std::to_string(kMaxSize) + ")");
+
+    // Basis Universal (ETC1S/BasisLZ, UASTC) and ASTC other than 4x4: kept
+    // whole, transcoded when the texture finishes loading (TextureTranscode).
+    if (vkFormat == 0 || scheme == 1 || IsOtherAstcLdr(vkFormat)) {
+        out.width = width;
+        out.height = height;
+        // sRGB from the data format descriptor's transfer function (2 = sRGB).
+        const u32 dfdOffset = Le32(h + 48), dfdLength = Le32(h + 52);
+        out.srgb = vkFormat != 0 ? (vkFormat % 2 == 0) // ASTC: even VkFormats are the SRGB variants
+                                 : dfdLength >= 16 && dfdOffset <= data.size() - 16 && u8(data[dfdOffset + 4 + 10]) == 2;
+        out.format = TextureFormat::Ktx2Encoded;
+        out.mips.emplace_back(data.begin(), data.end());
+        return Result::Ok();
+    }
+    if (scheme == 1) return Fail(error, "BasisLZ supercompression on a non-Basis format");
+
     const Format* format = nullptr;
     for (const Format& f : kFormats)
         if (f.vkFormat == vkFormat) format = &f;
-    if (!format) return Fail(error, Describe(vkFormat) + " is not supported (8-bit R/RG/RGB/RGBA/BGRA only)");
-    if (depth > 1 || layers > 1 || faces != 1) return Fail(error, "only 2D textures are supported (no arrays, cube maps or 3D)");
-    if (width == 0 || height == 0 || width > kMaxSize || height > kMaxSize) return Fail(error, "bad image size (max " + std::to_string(kMaxSize) + ")");
+    const BlockFormat* block = nullptr;
+    for (const BlockFormat& f : kBlockFormats)
+        if (f.vkFormat == vkFormat) block = &f;
+    if (!format && !block)
+        return Fail(error, Describe(vkFormat) + " is not supported (8-bit R/RG/RGB/RGBA/BGRA, BC1/3/4/5/7, ETC2/EAC, ASTC, Basis Universal)");
     u32 full = 1; // levels of a full chain down to 1x1
     for (u32 w = width, hh = height; w > 1 || hh > 1; w = std::max(1u, w / 2), hh = std::max(1u, hh / 2)) ++full;
     const u32 levels = levelCount == 0 ? 1 : levelCount; // 0: generate the chain
@@ -79,13 +118,14 @@ Result ParseKtx2(std::string_view data, TextureAsset& out, std::string& error) {
 
     out.width = width;
     out.height = height;
-    out.srgb = format->srgb;
+    out.srgb = block ? block->srgb : format->srgb;
+    out.format = block ? block->format : TextureFormat::RGBA8;
     for (u32 level = 0; level < levels; ++level) {
         const u32 w = std::max(1u, width >> level), hgt = std::max(1u, height >> level);
         const char* entry = h + kHeaderSize + usize(level) * 24;
         const u64 offset = Le64(entry), length = Le64(entry + 8), uncompressed = Le64(entry + 16);
         if (offset > data.size() || length > data.size() - offset) return Fail(error, "level " + std::to_string(level) + " runs past the end of the file");
-        const usize expected = usize(w) * hgt * format->components;
+        const usize expected = block ? TextureLevelSize(block->format, w, hgt) : usize(w) * hgt * format->components;
         std::string_view stored = data.substr(usize(offset), usize(length));
         std::string inflated;
         if (scheme == 2) {
@@ -96,6 +136,10 @@ Result ParseKtx2(std::string_view data, TextureAsset& out, std::string& error) {
             stored = inflated;
         } else if (stored.size() != expected) {
             return Fail(error, "level " + std::to_string(level) + " has the wrong size");
+        }
+        if (block) { // blocks as stored; a partial chain stays partial
+            out.mips.emplace_back(stored.begin(), stored.end());
+            continue;
         }
         std::vector<u8> rgba(usize(w) * hgt * 4);
         const auto* src = reinterpret_cast<const u8*>(stored.data());
@@ -112,16 +156,8 @@ Result ParseKtx2(std::string_view data, TextureAsset& out, std::string& error) {
         }
         out.mips.push_back(std::move(rgba));
     }
-    // Missing levels (none in the file, or a partial chain) are generated.
-    if (out.mips.size() == 1) GenerateMips(out);
-    else if (out.mips.size() < full) {
-        TextureAsset tail;
-        tail.width = std::max(1u, width >> (out.mips.size() - 1));
-        tail.height = std::max(1u, height >> (out.mips.size() - 1));
-        tail.mips.push_back(out.mips.back());
-        GenerateMips(tail);
-        for (usize i = 1; i < tail.mips.size(); ++i) out.mips.push_back(std::move(tail.mips[i]));
-    }
+    // Missing RGBA8 levels (none in the file, or a partial chain) are generated.
+    if (!block) GenerateMips(out);
     return Result::Ok();
 }
 
