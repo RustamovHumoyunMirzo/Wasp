@@ -38,24 +38,35 @@ else()
     target_link_libraries(WaspTests PRIVATE WaspScriptExample WaspScriptLua)
 endif()
 
-# GPU smoke test: renders frames into a real window through the C ABI. Needs a
-# desktop session and a D3D12 GPU, so it carries the "gpu" label
-# (skip with `ctest -LE gpu` on headless machines).
-if(WASP_WITH_THEFORGE AND WASP_BUILD_SAMPLES AND WIN32)
-    add_test(NAME HelloWaspWindowRenders
-             COMMAND HelloWaspWindow --frames 60
-             WORKING_DIRECTORY "$<TARGET_FILE_DIR:HelloWaspWindow>")
-    set_tests_properties(HelloWaspWindowRenders PROPERTIES LABELS gpu TIMEOUT 120)
-endif()
-if(WASP_WITH_THEFORGE AND WASP_BUILD_SAMPLES AND WIN32)
+# GPU smoke tests: the platform's windowed host renders frames into a real
+# window through the C ABI. They need a display and a GPU (CI uses Xvfb and
+# Mesa's software Vulkan on Linux), so they carry the "gpu" label (skip with
+# `ctest -LE gpu` on headless machines).
+set(_wasp_gpu_host "")
+foreach(_host HelloWaspWindow HelloWaspX11 HelloWaspCocoa)
+    if(TARGET ${_host})
+        set(_wasp_gpu_host ${_host})
+    endif()
+endforeach()
+if(_wasp_gpu_host)
+    add_test(NAME ${_wasp_gpu_host}Renders
+             COMMAND ${_wasp_gpu_host} --frames 60
+             WORKING_DIRECTORY "$<TARGET_FILE_DIR:${_wasp_gpu_host}>")
+    set_tests_properties(${_wasp_gpu_host}Renders PROPERTIES LABELS gpu TIMEOUT 120)
     # Device-lost recovery: debug builds honour WASP_SIMULATE_DEVICE_LOST_AT_FRAME,
     # so the renderer is torn down and recreated mid-run; every frame must still present.
-    add_test(NAME HelloWaspWindowRecoversDevice
-             COMMAND HelloWaspWindow --frames 60
-             WORKING_DIRECTORY "$<TARGET_FILE_DIR:HelloWaspWindow>"
-             CONFIGURATIONS Debug)
-    set_tests_properties(HelloWaspWindowRecoversDevice PROPERTIES
-        LABELS gpu TIMEOUT 120
-        ENVIRONMENT "WASP_SIMULATE_DEVICE_LOST_AT_FRAME=20"
-        PASS_REGULAR_EXPRESSION "presented: 60,.*device resets: 1")
+    set(_wasp_debug_only "")
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(_wasp_debug_only CONFIGURATIONS Debug)
+    endif()
+    if(CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+        add_test(NAME ${_wasp_gpu_host}RecoversDevice
+                 COMMAND ${_wasp_gpu_host} --frames 60
+                 WORKING_DIRECTORY "$<TARGET_FILE_DIR:${_wasp_gpu_host}>"
+                 ${_wasp_debug_only})
+        set_tests_properties(${_wasp_gpu_host}RecoversDevice PROPERTIES
+            LABELS gpu TIMEOUT 120
+            ENVIRONMENT "WASP_SIMULATE_DEVICE_LOST_AT_FRAME=20"
+            PASS_REGULAR_EXPRESSION "presented: 60,.*device resets: 1")
+    endif()
 endif()

@@ -90,7 +90,18 @@ constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_UIKIT;
 #elif defined(WASP_PLATFORM_MACOS)
 constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_COCOA;
 #define WASP_TF_SURFACE_TEXT "WASP_SURFACE_COCOA (NSView* backed by a CAMetalLayer)"
+#elif defined(WASP_PLATFORM_LINUX)
+// Linux presents to X11 (Xlib) or Wayland windows; both are compiled in.
+constexpr WaspSurfaceType kSurfaceType = WASP_SURFACE_XLIB;
+#define WASP_TF_SURFACE_TEXT "WASP_SURFACE_XLIB (Display* + Window) or WASP_SURFACE_WAYLAND (wl_display* + wl_surface*)"
 #endif
+
+bool SurfaceTypeSupported(const WaspRenderSurfaceDesc& desc) {
+#if defined(WASP_PLATFORM_LINUX)
+    if (desc.type == WASP_SURFACE_WAYLAND || desc.type == WASP_SURFACE_XLIB) return desc.window && desc.display;
+#endif
+    return desc.type == kSurfaceType && desc.window;
+}
 constexpr u32 kMaxInstancesPerFrame = 16384;
 // Textures with a GPU copy at once. A TextureHandle index beyond this draws
 // with the default map (logged once).
@@ -317,8 +328,8 @@ public:
         RemoveSurfaceResources();
         m_hasSurface = false;
         if (!desc || desc->type == WASP_SURFACE_NONE) return Result::Ok();
-        if (desc->type != kSurfaceType || !desc->window)
-            return {ErrorCode::NotSupported, "this TheForge build presents to " WASP_TF_SURFACE_TEXT " surfaces only, with a non-null window"};
+        if (!SurfaceTypeSupported(*desc))
+            return {ErrorCode::NotSupported, "this TheForge build presents to " WASP_TF_SURFACE_TEXT " surfaces only, with non-null handles"};
 
         m_window = {};
 #if defined(WASP_PLATFORM_WINDOWS)
@@ -329,6 +340,16 @@ public:
         m_window.window = static_cast<ANativeWindow*>(desc->window);
         m_window.activity = static_cast<ANativeActivity*>(platform::AndroidActivity());
         waspSetForgeAndroidWindow(m_window); // frame pacing (Swappy) needs the activity
+#elif defined(WASP_PLATFORM_LINUX)
+        if (desc->type == WASP_SURFACE_WAYLAND) {
+            m_window.type = WINDOW_HANDLE_TYPE_WAYLAND;
+            m_window.wl_display = static_cast<wl_display*>(desc->display);
+            m_window.wl_surface = static_cast<wl_surface*>(desc->window);
+        } else {
+            m_window.type = WINDOW_HANDLE_TYPE_XLIB;
+            m_window.display = static_cast<Display*>(desc->display);
+            m_window.window = static_cast<Window>(reinterpret_cast<uintptr_t>(desc->window));
+        }
 #else
         m_window.window = desc->window; // NSView* / UIView*; TheForge uses its CAMetalLayer
 #endif

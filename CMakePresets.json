@@ -34,6 +34,19 @@
       }
     },
     {
+      "name": "linux-vulkan",
+      "displayName": "Linux (Ninja Debug, TheForge / Vulkan)",
+      "inherits": "ninja-debug",
+      "cacheVariables": {
+        "WASP_WITH_THEFORGE": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
       "name": "windows-msvc",
       "displayName": "Visual Studio (MSVC, x64, TheForge / Direct3D 12)",
       "inherits": "base",
@@ -146,6 +159,10 @@
       "configurePreset": "ninja-release"
     },
     {
+      "name": "linux-vulkan",
+      "configurePreset": "linux-vulkan"
+    },
+    {
       "name": "windows-msvc-debug",
       "configurePreset": "windows-msvc",
       "configuration": "Debug"
@@ -182,6 +199,13 @@
     {
       "name": "ninja-debug",
       "configurePreset": "ninja-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-vulkan",
+      "configurePreset": "linux-vulkan",
       "output": {
         "outputOnFailure": true
       }

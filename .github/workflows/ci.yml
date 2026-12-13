@@ -3,6 +3,8 @@
 
 # Continuous integration: every runtime target builds with warnings as errors,
 # and the tests run wherever the runner can run them (Docs/Guides/Building.md).
+# Steps run through .github/scripts/ci-run.sh; when one fails, ci-report.sh
+# turns its errors into annotations on the run page.
 name: CI
 
 on:
@@ -17,6 +19,10 @@ concurrency:
 env:
   CTEST_OUTPUT_ON_FAILURE: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   windows-msvc:
     name: Windows MSVC (${{ matrix.api }})
@@ -29,22 +35,26 @@ jobs:
             preset: windows-msvc
           - api: Vulkan
             preset: windows-msvc-vulkan
+    env:
+      VSLANG: "1033"
     steps:
-      - uses: actions/checkout@v4
-      - name: Submodules
-        run: git submodule update --init --depth 1
+      - uses: actions/checkout@v5
+      - run: git submodule update --init --depth 1
       - name: Configure
         # The preset names the VS 2026 generator; the runner has VS 2022.
-        run: cmake --preset ${{ matrix.preset }} -G "Visual Studio 17 2022"
+        run: .github/scripts/ci-run.sh configure cmake --preset ${{ matrix.preset }} -G "Visual Studio 17 2022"
       - name: Build Debug
-        run: cmake --build --preset ${{ matrix.preset }}-debug
+        run: .github/scripts/ci-run.sh build-debug cmake --build --preset ${{ matrix.preset }}-debug
       - name: Build Release
-        run: cmake --build --preset ${{ matrix.preset }}-release
+        run: .github/scripts/ci-run.sh build-release cmake --build --preset ${{ matrix.preset }}-release
       - name: Test Debug
-        # No GPU on hosted runners: the `gpu`-labelled window tests are skipped.
-        run: ctest --preset ${{ matrix.preset }}-debug -LE gpu
+        # No GPU on hosted Windows runners: the `gpu`-labelled window tests are skipped.
+        run: .github/scripts/ci-run.sh test-debug ctest --preset ${{ matrix.preset }}-debug -LE gpu
       - name: Test Release
-        run: ctest --test-dir Build/${{ matrix.preset }} -C Release -LE gpu
+        run: .github/scripts/ci-run.sh test-release ctest --test-dir Build/${{ matrix.preset }} -C Release -LE gpu
+      - name: Report
+        if: failure()
+        run: .github/scripts/ci-report.sh
 
   windows-mingw:
     name: Windows MinGW (shared + static)
@@ -53,29 +63,31 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
           install: >-
             git
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-      - name: Submodules
-        run: git submodule update --init --depth 1
-      - name: Build and test (shared)
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - run: git submodule update --init --depth 1
+      - name: Shared
         run: |
-          cmake --preset ninja-debug
-          cmake --build --preset ninja-debug
-          ctest --preset ninja-debug
-          cd Build/ninja-debug/bin && ./HelloWasp.exe
-      - name: Build and test (static, as on iOS)
+          .github/scripts/ci-run.sh configure cmake --preset ninja-debug
+          .github/scripts/ci-run.sh build cmake --build --preset ninja-debug
+          .github/scripts/ci-run.sh test ctest --preset ninja-debug
+          cd Build/ninja-debug/bin && ../../../.github/scripts/ci-run.sh hellowasp ./HelloWasp.exe
+      - name: Static (as on iOS)
         run: |
-          cmake -S . -B Build/static -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWASP_BUILD_SHARED=OFF
-          cmake --build Build/static
-          ctest --test-dir Build/static
+          .github/scripts/ci-run.sh static-configure cmake -S . -B Build/static -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWASP_BUILD_SHARED=OFF
+          .github/scripts/ci-run.sh static-build cmake --build Build/static
+          .github/scripts/ci-run.sh static-test ctest --test-dir Build/static
+      - name: Report
+        if: failure()
+        run: .github/scripts/ci-report.sh
 
   linux:
     name: Linux ${{ matrix.compiler }} ${{ matrix.variant }}
@@ -84,71 +96,87 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - compiler: gcc
-            cc: gcc
-            cxx: g++
-            variant: shared
-            args: ""
-          - compiler: clang
-            cc: clang
-            cxx: clang++
-            variant: shared
-            args: ""
-          - compiler: gcc
-            cc: gcc
-            cxx: g++
-            variant: static
-            args: -DWASP_BUILD_SHARED=OFF
-          - compiler: clang
-            cc: clang
-            cxx: clang++
-            variant: sanitizers
-            args: -DWASP_SANITIZERS=address,undefined
+          - { compiler: gcc, cc: gcc, cxx: g++, variant: shared, args: "" }
+          - { compiler: clang, cc: clang, cxx: clang++, variant: shared, args: "" }
+          - { compiler: gcc, cc: gcc, cxx: g++, variant: static, args: -DWASP_BUILD_SHARED=OFF }
+          - { compiler: clang, cc: clang, cxx: clang++, variant: sanitizers, args: "-DWASP_SANITIZERS=address,undefined" }
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Packages
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Submodules
-        run: git submodule update --init --depth 1
-      - name: Configure
-        run: cmake --preset ninja-debug ${{ matrix.args }}
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: git submodule update --init --depth 1
       - name: Build
-        run: cmake --build --preset ninja-debug
+        run: |
+          .github/scripts/ci-run.sh configure cmake --preset ninja-debug ${{ matrix.args }}
+          .github/scripts/ci-run.sh build cmake --build --preset ninja-debug
       - name: Test
         run: |
-          ctest --preset ninja-debug
-          cd Build/ninja-debug/bin && ./HelloWasp
+          .github/scripts/ci-run.sh test ctest --preset ninja-debug
+          cd Build/ninja-debug/bin && ../../../.github/scripts/ci-run.sh hellowasp ./HelloWasp
+      - name: Report
+        if: failure()
+        run: .github/scripts/ci-report.sh
+
+  linux-vulkan:
+    name: Linux Vulkan (${{ matrix.compiler }}, Mesa lavapipe)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { compiler: gcc, cc: gcc, cxx: g++ }
+          - { compiler: clang, cc: clang, cxx: clang++ }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Packages
+        # X11 and Wayland headers, Mesa's software Vulkan driver, a virtual display.
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libx11-dev libwayland-dev mesa-vulkan-drivers xvfb
+      - run: git submodule update --init --depth 1
+      - name: Build
+        run: |
+          .github/scripts/ci-run.sh configure cmake --preset linux-vulkan
+          .github/scripts/ci-run.sh build cmake --build --preset linux-vulkan
+      - name: Test (GPU tests on Xvfb + lavapipe)
+        run: .github/scripts/ci-run.sh test xvfb-run -a -s "-screen 0 1280x720x24" ctest --preset linux-vulkan
+      - name: Report
+        if: failure()
+        run: .github/scripts/ci-report.sh
 
   macos:
     name: macOS (Apple Clang)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - name: Packages
-        run: brew install ninja
-      - name: Submodules
-        run: git submodule update --init --depth 1
+      - uses: actions/checkout@v5
+      - run: brew install ninja
+      - run: git submodule update --init --depth 1
       - name: Build and test
         run: |
-          cmake --preset ninja-debug
-          cmake --build --preset ninja-debug
-          ctest --preset ninja-debug
-          cd Build/ninja-debug/bin && ./HelloWasp
+          .github/scripts/ci-run.sh configure cmake --preset ninja-debug
+          .github/scripts/ci-run.sh build cmake --build --preset ninja-debug
+          .github/scripts/ci-run.sh test ctest --preset ninja-debug
+          cd Build/ninja-debug/bin && ../../../.github/scripts/ci-run.sh hellowasp ./HelloWasp
+      - name: Report
+        if: failure()
+        run: .github/scripts/ci-report.sh
 
   ios:
     name: iOS (static, arm64)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - name: Submodules
-        run: git submodule update --init --depth 1
+      - uses: actions/checkout@v5
+      - run: git submodule update --init --depth 1
       - name: Build
         run: |
-          cmake --preset ios-xcode -DWASP_BUILD_TESTS=OFF
-          cmake --build Build/ios-xcode --config Debug -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+          .github/scripts/ci-run.sh configure cmake --preset ios-xcode
+          .github/scripts/ci-run.sh build cmake --build Build/ios-xcode --config Debug -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+      - name: Report
+        if: failure()
+        run: .github/scripts/ci-report.sh
 
   android:
     name: Android NDK (${{ matrix.preset }})
@@ -158,13 +186,14 @@ jobs:
       matrix:
         preset: [android-arm64-theforge, android-x86_64]
     steps:
-      - uses: actions/checkout@v4
-      - name: Packages
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Submodules
-        run: git submodule update --init --depth 1
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: git submodule update --init --depth 1
       - name: Build
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cmake --preset ${{ matrix.preset }}
-          cmake --build --preset ${{ matrix.preset }}
+          .github/scripts/ci-run.sh configure cmake --preset ${{ matrix.preset }}
+          .github/scripts/ci-run.sh build cmake --build --preset ${{ matrix.preset }}
+      - name: Report
+        if: failure()
+        run: .github/scripts/ci-report.sh

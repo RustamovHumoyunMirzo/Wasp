@@ -20,10 +20,9 @@
 #   Android  Examples_3/Unit_Tests/Android_VS2019/Libraries/{OS,Renderer}
 #   Apple    Examples_3/Unit_Tests/macOS_Xcode/The-Forge (macOS and iOS targets)
 #
-# Status: Windows (D3D12, Vulkan) is built and tested. Android (arm64 only:
-# TheForge has no Android x86_64 renderer) is cross-built but not run yet.
-# macOS / iOS (Metal) are written from TheForge's Xcode project but not built
-# yet (needs a Mac). Linux (Vulkan) is next.
+#   Linux    Examples_3/Unit_Tests/SteamOS_CodeLite/{OSBase,Renderer}
+#
+# Status and CI coverage: Docs/Architecture/Platforms.md.
 
 set(TF "${WASP_THEFORGE_DIR}/Common_3")
 
@@ -49,14 +48,23 @@ elseif(ANDROID)
     endif()
     set(WASP_THEFORGE_PLATFORM ANDROID)
     set(_wasp_tf_apis VULKAN)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(WASP_THEFORGE_PLATFORM LINUX)
+    set(_wasp_tf_apis VULKAN)
+    # Vulkan.c and IOperatingSystem.h compile in both X11 (Xlib) and Wayland
+    # surfaces; only their headers are needed (volk loads libvulkan.so at runtime).
+    find_package(X11 REQUIRED)
+    find_path(WASP_WAYLAND_INCLUDE_DIR wayland-client.h)
+    if(NOT WASP_WAYLAND_INCLUDE_DIR)
+        message(FATAL_ERROR "TheForge on Linux needs the Wayland client headers (Debian/Ubuntu: libwayland-dev)")
+    endif()
 elseif(APPLE)
     set(WASP_THEFORGE_PLATFORM APPLE)
     set(_wasp_tf_apis METAL)
     enable_language(OBJC OBJCXX) # TheForge's Metal renderer and its headers are Objective-C(++)
 else()
     message(FATAL_ERROR
-        "The TheForge backend does not support ${CMAKE_SYSTEM_NAME} yet (Linux/Vulkan is next, "
-        "see Docs/Roadmap.md). Configure with -DWASP_WITH_THEFORGE=OFF.")
+        "The TheForge backend does not support ${CMAKE_SYSTEM_NAME}. Configure with -DWASP_WITH_THEFORGE=OFF.")
 endif()
 
 list(GET _wasp_tf_apis 0 _wasp_tf_default_api)
@@ -149,6 +157,21 @@ elseif(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
         ${TF}/OS/Android/AndroidThread.c
         ${TF}/OS/Android/AndroidTime.c
         ${TF}/Utilities/FileSystem/UnixFileSystem.c)
+elseif(WASP_THEFORGE_PLATFORM STREQUAL "LINUX")
+    list(APPEND WASP_THEFORGE_SOURCES
+        ${TF}/OS/CPUConfig.cpp
+        ${TF}/OS/Linux/LinuxFileSystem.c
+        ${TF}/OS/Linux/LinuxLog.c
+        ${TF}/OS/Linux/LinuxThread.c
+        ${TF}/OS/Linux/LinuxTime.c
+        ${TF}/Utilities/FileSystem/UnixFileSystem.c)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+        list(APPEND WASP_THEFORGE_SOURCES
+            ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/hwcaps.c
+            ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/impl_aarch64_linux_or_android.c)
+    else()
+        list(APPEND WASP_THEFORGE_SOURCES ${TF}/OS/ThirdParty/OpenSource/cpu_features/src/impl_x86_linux_or_android.c)
+    endif()
 else() # APPLE (time functions live in TheForge's app framework there: see the shim)
     list(APPEND WASP_THEFORGE_SOURCES
         ${TF}/OS/CPUConfig.cpp
@@ -234,7 +257,7 @@ if(WASP_THEFORGE_PLATFORM STREQUAL "WINDOWS")
     endif()
     # Vulkan needs no import library: volk loads vulkan-1.dll (the system loader) at runtime.
 else()
-    # clang (NDK / Apple). TheForge is C99/C++14 code with its own warning level;
+    # GCC / clang (Linux, NDK, Apple). TheForge is C99/C++14 code with its own warning level;
     # its warnings are not ours to fix (Wasp's own code keeps -Werror).
     target_compile_options(wasp_theforge PRIVATE -w -fno-exceptions -fno-rtti
         $<$<COMPILE_LANGUAGE:C,OBJC>:-std=gnu99>)
@@ -253,6 +276,12 @@ if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
     target_link_libraries(wasp_theforge PUBLIC
         "${TF}/OS/ThirdParty/OpenSource/agdk/libs/arm64-v8a_cpp_static_Release/libswappy_static.a"
         android log atomic)
+endif()
+
+if(WASP_THEFORGE_PLATFORM STREQUAL "LINUX")
+    target_include_directories(wasp_theforge SYSTEM PUBLIC ${X11_INCLUDE_DIR} "${WASP_WAYLAND_INCLUDE_DIR}")
+    find_package(Threads REQUIRED)
+    target_link_libraries(wasp_theforge PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
 if(WASP_THEFORGE_PLATFORM STREQUAL "APPLE")
@@ -301,6 +330,12 @@ elseif(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
     # Goes into the APK's native library folder; Android loads layers from there.
     list(APPEND WASP_THEFORGE_RUNTIME_FILES "${_wasp_tf_bin}/VulkanSDK/bin/Android/libVkLayer_khronos_validation.so")
     set(_wasp_gpu_data "${TF}/OS/Android/android_gpu.data")
+elseif(WASP_THEFORGE_PLATFORM STREQUAL "LINUX")
+    # The Khronos validation layer (debug builds), as on Windows.
+    list(APPEND WASP_THEFORGE_RUNTIME_FILES
+        "${_wasp_tf_bin}/VulkanSDK/bin/Linux/libVkLayer_khronos_validation.so"
+        "${_wasp_tf_bin}/VulkanSDK/bin/Linux/VkLayer_khronos_validation.json")
+    set(_wasp_gpu_data "${TF}/OS/Windows/pc_gpu.data") # desktop GPUs, the same list as Windows
 else()
     set(_wasp_gpu_data "${TF}/OS/Darwin/apple_gpu.data")
 endif()
