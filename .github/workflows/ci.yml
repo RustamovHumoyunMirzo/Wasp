@@ -236,6 +236,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+          # TheForge's own packaging templates carry wrapper jars we never run.
+          validate-wrappers: false
       - name: Android SDK packages
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.31.6" "ndk;$NDK_VERSION" "platforms;android-35" > /dev/null
       - name: Build core for x86_64 (tests run on the emulator)
