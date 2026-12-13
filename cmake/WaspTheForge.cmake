@@ -286,9 +286,9 @@ if(WASP_THEFORGE_PLATFORM STREQUAL "ANDROID")
 endif()
 
 if(WASP_THEFORGE_PLATFORM STREQUAL "LINUX")
-    # Config.h uses static_assert in C; with GCC that is <assert.h>'s macro
-    # (TheForge's own Linux projects build with clang, where it is built in).
-    target_compile_options(wasp_theforge PRIVATE $<$<AND:$<COMPILE_LANGUAGE:C>,$<C_COMPILER_ID:GNU>>:-include assert.h>)
+    # Config.h uses static_assert in C, which GCC knows only as _Static_assert in
+    # TheForge's gnu99 mode (its own Linux projects build with clang).
+    target_compile_definitions(wasp_theforge PRIVATE $<$<AND:$<COMPILE_LANGUAGE:C>,$<C_COMPILER_ID:GNU>>:static_assert=_Static_assert>)
     target_include_directories(wasp_theforge SYSTEM PUBLIC ${X11_INCLUDE_DIR} "${WASP_WAYLAND_INCLUDE_DIR}")
     find_package(Threads REQUIRED)
     target_link_libraries(wasp_theforge PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
@@ -439,7 +439,8 @@ elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     set(_wasp_glslang_dir "${CMAKE_BINARY_DIR}/TheForge/glslang")
     file(COPY "${TF}/Graphics/ThirdParty/OpenSource/VulkanSDK/bin/Linux/glslangValidator" DESTINATION "${_wasp_glslang_dir}"
          FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-    set(_wasp_fsl_env "FSL_COMPILER_LINUX_VK=${_wasp_glslang_dir}")
+    # fsl.py keeps both paths only when FSL_COMPILER_VK is set (it is not used on Linux).
+    set(_wasp_fsl_env "FSL_COMPILER_VK=${_wasp_glslang_dir}" "FSL_COMPILER_LINUX_VK=${_wasp_glslang_dir}")
 elseif(CMAKE_HOST_APPLE AND WASP_THEFORGE_API STREQUAL "VULKAN")
     message(WARNING "TheForge bundles no glslangValidator for macOS hosts: set FSL_COMPILER_VK to a folder with glslangValidator.exe (or build Vulkan shaders on Windows/Linux).")
 endif()

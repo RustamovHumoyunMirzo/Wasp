@@ -60,7 +60,16 @@
 #include <Common_3/Utilities/Log/Log.h>
 #include <Common_3/Utilities/RingBuffer.h>
 #include <Common_3/Graphics/FSL/defaults.h>
-#include "../../../Shaders/FSL/Wasp.srt.h" // the mesh pass's shader resource table
+// The mesh pass's shader resource table. TheForge's Metal SRT macros declare
+// "static const uint32_t f()", which clang flags in our file; the code is TheForge's.
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wignored-qualifiers"
+#endif
+#include "../../../Shaders/FSL/Wasp.srt.h"
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 #define IMEMORY_FROM_HEADER
 #include <Common_3/Utilities/Interfaces/IMemory.h>
 
@@ -111,11 +120,14 @@ constexpr u32 kMaxTextures = 4096;
 constexpr u32 kMaxMaterialSets = 1024;
 
 // TheForge reset requests that mean "the device is gone or changed": rebuild it.
-// TheForge reports device loss and GPU mode switches only on Windows.
+// TheForge reports device loss and GPU mode switches only on Windows, GPU
+// switches on Android, and no resets at all on Linux and Apple.
 #if defined(_WINDOWS)
 constexpr unsigned kRecreateDeviceResets = RESET_TYPE_DEVICE_LOST | RESET_TYPE_GRAPHIC_CARD_SWITCH | RESET_TYPE_GPU_MODE_SWITCH;
-#else
+#elif defined(__ANDROID__)
 constexpr unsigned kRecreateDeviceResets = RESET_TYPE_GRAPHIC_CARD_SWITCH;
+#else
+constexpr unsigned kRecreateDeviceResets = 0;
 #endif
 
 RenderTargetBarrier Transition(RenderTarget* target, ResourceState from, ResourceState to) {
