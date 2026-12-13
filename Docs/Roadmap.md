@@ -44,9 +44,9 @@
 - [x] GPU block-compressed textures and Basis Universal transcoding (ADR 0024)
 - [x] Order-independent transparency, texture transforms, second UV set (ADR 0025)
 
-## M3: First real scripting language (next)
-- [ ] Choose (Lua / C# / other: ADR; must run without JIT on iOS), implement the generic binder per `AddingAScriptingLanguage.md`
-- [ ] Hot reload of scripts; editor-visible script properties
+## M3: First real scripting language (done)
+- [x] Choose (Lua / C# / other: ADR; must run without JIT on iOS), implement the generic binder per `AddingAScriptingLanguage.md`: Lua 5.4 (ADR 0026, `Scripting/Lua`)
+- [x] Hot reload of scripts; editor-visible script properties (declared properties are `WaspPropertyDesc`s)
 
 ## M4: Editor
 - [ ] Editor shell (Windows, Linux, macOS, Android; never iOS): viewport, hierarchy, inspector from reflection

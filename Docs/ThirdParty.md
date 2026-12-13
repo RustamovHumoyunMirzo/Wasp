@@ -18,6 +18,7 @@ has its own glTF importer instead (ADR 0018).
 |---|---|---|
 | TheForge utilities bundled in the compiled sources (bstrlib, lz4, zstd, stb_ds, cpu_features, D3D12 Memory Allocator, tinyimageformat) | BSD / MIT / Apache-2.0 family | compiled into `Wasp3D` |
 | Basis Universal transcoder v2.50 (`ThirdParty/basis_universal`, git submodule, shallow) | Apache-2.0 | transcodes Basis Universal KTX2 textures to GPU block formats and decodes BC/ASTC blocks on the CPU ([ADR 0024](Decisions/0024-basis-universal-and-block-formats.md)); only `transcoder/basisu_transcoder.cpp` is compiled (PVRTC/ATC/FXT1 left out); its bundled zstd and encoder are not used |
+| Lua 5.4.9 (`ThirdParty/lua`, git submodule, shallow) | MIT | interpreter compiled into the `WaspScriptLua` plugin ([ADR 0026](Decisions/0026-lua-first-scripting-language.md)); the standalone `lua`/`luac` programs and the test library are not built |
 | zstd (bundled with TheForge, `Common_3/Utilities/ThirdParty/OpenSource/zstd`) | BSD-3-Clause | decompresses KTX2 textures ([ADR 0021](Decisions/0021-ktx2-with-zstd.md)); in builds without TheForge, its decompressor sources are copied at configure time (one include replaced) and compiled into `Wasp3D` |
 | DirectX Shader Compiler (`dxcompiler.dll`) | University of Illinois/NCSA | linked (import library), shipped next to the binaries |
 | AMD GPU Services (`amd_ags_x64.dll`) | MIT | linked (import library), shipped next to the binaries |

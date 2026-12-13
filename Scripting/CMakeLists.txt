@@ -6,3 +6,5 @@
 # Docs/Guides/AddingAScriptingLanguage.md.
 
 add_subdirectory(Example)
+
+add_subdirectory(Lua)

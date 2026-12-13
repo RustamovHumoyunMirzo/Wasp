@@ -9,6 +9,7 @@ wasp_add_test(WaspTests SOURCES
     TestBehaviors.cpp
     TestCApi.cpp
     TestScripting.cpp
+    TestLua.cpp
     TestSerialization.cpp
     TestGameModules.cpp
     TestResources.cpp
@@ -29,12 +30,12 @@ else()
     target_link_libraries(WaspTests PRIVATE WaspGameTest)
 endif()
 
-# The scripting test loads the Example plugin from the bin folder (shared builds)
-# or links it and registers it directly (static builds, as on iOS).
+# The scripting tests load the Example and Lua plugins from the bin folder
+# (shared builds) or link them and register them directly (static builds, as on iOS).
 if(WASP_BUILD_SHARED)
-    add_dependencies(WaspTests WaspScriptExample)
+    add_dependencies(WaspTests WaspScriptExample WaspScriptLua)
 else()
-    target_link_libraries(WaspTests PRIVATE WaspScriptExample)
+    target_link_libraries(WaspTests PRIVATE WaspScriptExample WaspScriptLua)
 endif()
 
 # GPU smoke test: renders frames into a real window through the C ABI. Needs a

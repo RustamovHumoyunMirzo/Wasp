@@ -42,7 +42,7 @@ with `WASP_BUILD_SHARED=OFF`, and the host registers languages itself.
 | `Engine/Include/wasp/` | **Stable C ABI** (`wasp.h`, `wasp_script.h`) + `wasp_platform.h`. Plugins, editor, foreign languages bind here. |
 | `Engine/Include/Wasp3D/` | C++ API (same-toolchain consumers only). Layout mirrors `Engine/Source/`. |
 | `Engine/Source/` | Engine implementation. `Internal/` and `Platform/` are private. |
-| `Scripting/<Lang>/` | One scripting-language plugin per folder (`WaspScript<Lang>`). `Example/` is the reference. |
+| `Scripting/<Lang>/` | One scripting-language plugin per folder (`WaspScript<Lang>`). `Example/` is the minimal reference; `Lua/` is the real one (Lua 5.4, script API in its `README.md`). |
 | `Samples/` | Hosts in pure C, which proves the C ABI is sufficient. `HelloWasp` (console, Null renderer), `HelloWaspWindow` (Win32 window, TheForge). |
 | `Engine/Shaders/FSL/` | Engine shaders in TheForge's FSL, compiled at build time (`shaders.list`). |
 | `Tools/` | Desktop command line tools (`WaspCook`: cooks a content folder for shipping), C++ API. Not built for Android/iOS (`WASP_BUILD_TOOLS`). |
@@ -51,6 +51,7 @@ with `WASP_BUILD_SHARED=OFF`, and the host registers languages itself.
 | `cmake/` | Build modules (`WaspOptions`, `WaspCompiler`, `WaspModule`, `WaspTheForge`). |
 | `ThirdParty/TheForge/` | Submodule. **Never edit**; adapt in `cmake/WaspTheForge.cmake` or the backend. |
 | `ThirdParty/basis_universal/` | Submodule (Basis Universal transcoder, v2.50). **Never edit**; built in `Engine/CMakeLists.txt`, used only by `TextureTranscode.cpp`. |
+| `ThirdParty/lua/` | Submodule (Lua 5.4.9). **Never edit**; compiled into `WaspScriptLua` by `Scripting/Lua/CMakeLists.txt`. |
 
 ## Build and test (do this before you say "done")
 

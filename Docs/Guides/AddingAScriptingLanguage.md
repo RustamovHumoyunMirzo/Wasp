@@ -1,25 +1,30 @@
 # Adding a scripting language
 
-1. `cp -r Scripting/Example Scripting/Lua`, rename the source, and add
-   `add_subdirectory(Lua)` to `Scripting/CMakeLists.txt`. In its CMakeLists:
+`Scripting/Example` is the minimal plugin to copy; `Scripting/Lua` is a complete
+one (VM per engine, protected calls, properties, hot reload) to read alongside
+these steps. The examples below use a language called `Foo`.
+
+1. `cp -r Scripting/Example Scripting/Foo`, rename the source, and add
+   `add_subdirectory(Foo)` to `Scripting/CMakeLists.txt`. In its CMakeLists:
 
    ```cmake
-   wasp_add_script_plugin(Lua SOURCES LuaLanguage.cpp LIBS lua::lua)
+   wasp_add_script_plugin(Foo SOURCES FooLanguage.c LIBS foo::foo)
    ```
 
-   This produces `WaspScriptLua.(dll|so|dylib)` in `bin/`, where the engine finds
-   it.
+   This produces `WaspScriptFoo.(dll|so|dylib)` in `bin/`, where the engine finds
+   it. A VM vendored as a submodule can be an OBJECT library compiled into the
+   plugin, with its own warning level (see `Scripting/Lua/CMakeLists.txt`).
 
 2. Declare the entry point with the macro and describe the language:
 
    ```c
-   WASP_SCRIPT_PLUGIN_ENTRY(Lua) {
+   WASP_SCRIPT_PLUGIN_ENTRY(Foo) {
        return hostApiVersion == WASP_API_VERSION ? &g_language : NULL;
    }
    ```
 
    In shared builds this exports `wasp_script_plugin_entry`, and the engine finds
-   it. In static builds (iOS) it defines `wasp_script_plugin_entry_Lua`, which the
+   it. In static builds (iOS) it defines `wasp_script_plugin_entry_Foo`, which the
    host registers with `wasp_script_register_language`.
 
 3. In `initialize`, create the VM and build **one generic object binding**:

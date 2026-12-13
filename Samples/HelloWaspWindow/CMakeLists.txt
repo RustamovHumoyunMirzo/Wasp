@@ -5,6 +5,10 @@
 add_executable(HelloWaspWindow main.c)
 target_link_libraries(HelloWaspWindow PRIVATE Wasp::CApi Wasp::CompileOptions)
 set_target_properties(HelloWaspWindow PROPERTIES FOLDER "Samples")
+# Content/Scripts/Bobber.lua runs on the Lua plugin, loaded from the bin folder.
+if(TARGET WaspScriptLua AND WASP_BUILD_SHARED)
+    add_dependencies(HelloWaspWindow WaspScriptLua)
+endif()
 
 # Assets: Content/ is copied next to the executable (the sample sets it as the
 # content directory). Until the asset pipeline exists, files are used as they are.

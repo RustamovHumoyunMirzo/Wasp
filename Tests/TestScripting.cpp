@@ -31,8 +31,10 @@ std::unique_ptr<Engine> MakeScriptingEngine() {
 WASP_TEST(ExamplePluginLoadsAndRuns) {
     auto engine = MakeScriptingEngine();
     WASP_REQUIRE(engine);
-    WASP_REQUIRE(engine->Scripts().LanguageCount() == 1);
-    WASP_CHECK(std::string(engine->Scripts().LanguageName(0)) == "Example");
+    // Shared builds load every plugin in the folder (Example and Lua).
+    bool found = false;
+    for (u32 i = 0; i < engine->Scripts().LanguageCount(); ++i) found |= std::string(engine->Scripts().LanguageName(i)) == "Example";
+    WASP_REQUIRE(found);
 
     const BehaviorInfo* spinner = engine->Behaviors().Find("ExampleSpinner");
     WASP_REQUIRE(spinner);

@@ -8,7 +8,7 @@
 
 ```sh
 git clone <repo> Wasp && cd Wasp
-git submodule update --init --depth 1   # TheForge, Basis Universal
+git submodule update --init --depth 1   # TheForge, Basis Universal, Lua
 ```
 
 ## Presets

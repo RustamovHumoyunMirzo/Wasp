@@ -37,11 +37,14 @@ For IDE autocompletion, a language may *generate* type stubs (`.d.ts`, `.pyi`,
 C# partials) from reflection at build or editor time. These are derived artifacts,
 never hand-maintained.
 
-## Reference
+## Languages
 
-`Scripting/Example/ExampleLanguage.c` is a complete plugin in a single C file,
-including script files (`.wex`) that define behaviors. `Tests/TestScripting.cpp`
-covers it end to end.
+- **Lua 5.4** (`Scripting/Lua`, [ADR 0026](../Decisions/0026-lua-first-scripting-language.md)):
+  the real language. Script API: [`Scripting/Lua/README.md`](../../Scripting/Lua/README.md).
+  Hot reload, declared properties, errors with file and line. `Tests/TestLua.cpp`.
+- **Example** (`Scripting/Example/ExampleLanguage.c`): a minimal plugin in one C
+  file, including script files (`.wex`) that define behaviors. The smallest
+  reference for a new language. `Tests/TestScripting.cpp`.
 
 ## Platforms
 

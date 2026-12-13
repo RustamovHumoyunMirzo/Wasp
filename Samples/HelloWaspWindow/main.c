@@ -11,6 +11,7 @@
  */
 #include <wasp/wasp.h>
 #include <wasp/wasp_platform.h>
+#include <wasp/wasp_script.h>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
@@ -166,6 +167,11 @@ int main(int argc, char** argv) {
      * the background; until then objects draw untextured. */
     SetString(scene, pyramid, "material", "Materials/pyramid.wmat");
     SetString(scene, ground, "material", "Materials/ground.wmat");
+    /* The pyramid turns and bobs by a Lua script (WaspScriptLua, loaded from the
+     * plugin folder). Without the plugin it stands still. */
+    if (wasp_script_load_file(g_engine, "Content/Scripts/Bobber.lua") != WASP_OK ||
+        wasp_object_add_behavior(scene, pyramid, wasp_behavior_find(g_engine, "Bobber")) != WASP_OK)
+        fprintf(stderr, "Lua script not running: %s\n", wasp_last_error());
     /* PBR materials: CubeB is metal; a translucent glass ball sits in front. */
     SetString(scene, cubeB, "material", "Materials/metal.wmat");
     glass = AddMesh(scene, "Glass", "builtin:sphere", WASP_NULL_OBJECT, 1.1f, 0.f, 1.6f, 1.f, 1.f, 1.f);
@@ -197,7 +203,6 @@ int main(int argc, char** argv) {
         SetYaw(scene, cubeA, time);
         SetYaw(scene, cubeB, -time * 0.7f);
         SetYaw(scene, orbit, time * 0.5f);
-        SetYaw(scene, pyramid, time * 0.3f);
         SetYaw(scene, gem, time * 1.5f);
 
         wasp_engine_tick(g_engine, dt);

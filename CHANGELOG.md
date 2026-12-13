@@ -5,6 +5,19 @@ C ABI changes are always listed with the `WASP_API_VERSION` they belong to.
 
 ## [Unreleased]
 ### Added
+- Lua 5.4 scripting, the first real language (M3, ADR 0026):
+  - New plugin `WaspScriptLua` (`Scripting/Lua`, plain C on the C ABI); new
+    submodule `ThirdParty/lua` (v5.4.9, MIT).
+  - One generic reflection binding: every engine object's fields and methods,
+    plus helpers (`children`, `destroy`, `addBehavior`, ...); scenes create and
+    find objects.
+  - `wasp.behavior(name, {requires, types, properties})` declares behaviors;
+    properties are typed `WaspPropertyDesc`s, so the editor and scene files see them.
+  - Vector, quaternion and color types with arithmetic.
+  - Errors are logged with file, line and traceback; a failing instance stops
+    until its script is reloaded.
+  - Hot reload: changed script files re-run, live instances keep their state.
+  - HelloWaspWindow turns and bobs its pyramid with `Content/Scripts/Bobber.lua`.
 - GPU block-compressed textures and Basis Universal (ADR 0024):
   - `TextureFormat` (BC1/3/4/5/7, ETC2/EAC, ASTC 4x4) on `TextureAsset`.
   - KTX2 block formats are kept as blocks.

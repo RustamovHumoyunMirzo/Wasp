@@ -6,3 +6,7 @@
 	path = ThirdParty/basis_universal
 	url = https://github.com/BinomialLLC/basis_universal
 	shallow = true
+[submodule "ThirdParty/lua"]
+	path = ThirdParty/lua
+	url = https://github.com/lua/lua
+	shallow = true
