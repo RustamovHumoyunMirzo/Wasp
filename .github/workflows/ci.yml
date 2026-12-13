@@ -140,8 +140,13 @@ jobs:
         run: |
           .github/scripts/ci-run.sh configure cmake --preset linux-vulkan
           .github/scripts/ci-run.sh build cmake --build --preset linux-vulkan
-      - name: Test (GPU tests on Xvfb + lavapipe)
-        run: .github/scripts/ci-run.sh test xvfb-run -a -s "-screen 0 1280x720x24" ctest --preset linux-vulkan
+      - name: Test
+        run: .github/scripts/ci-run.sh test ctest --preset linux-vulkan -LE gpu
+      - name: X11 host on Xvfb (renders on a GPU; stops cleanly on lavapipe, which TheForge ignores)
+        working-directory: Build/linux-vulkan/bin
+        run: |
+          ../../../.github/scripts/ci-run.sh window-host ../../../.github/scripts/expect-frames.sh 60 \
+            xvfb-run -a -s "-screen 0 1280x720x24" ./HelloWaspX11 --frames 60
       - name: Backtrace of the window host
         if: failure() && hashFiles('Build/linux-vulkan/bin/HelloWaspX11') != ''
         working-directory: Build/linux-vulkan/bin

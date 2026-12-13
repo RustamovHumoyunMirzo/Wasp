@@ -408,10 +408,28 @@ private:
     // Separate from the process-wide TheForge state (AcquireForge) so a lost
     // device can be rebuilt in place (RecoverDevice).
 
+    static u32 CountSupportedGpus() {
+        RendererContextDesc contextDesc;
+        std::memset(&contextDesc, 0, sizeof(contextDesc));
+        RendererContext* context = nullptr;
+        initRendererContext("Wasp", &contextDesc, &context);
+        if (!context) return 0;
+        const u32 count = context->mGpuCount;
+        exitRendererContext(context);
+        return count;
+    }
+
     Result InitDevice() {
         RendererDesc settings;
         std::memset(&settings, 0, sizeof(settings));
         initGPUConfiguration(settings.pExtendedSettings);
+        // TheForge ignores software/CPU devices (Mesa's lavapipe, SwiftShader) and
+        // crashes in initRenderer when no adapter is left: count them first.
+        if (CountSupportedGpus() == 0) {
+            exitGPUConfiguration();
+            return {ErrorCode::NotSupported,
+                    "TheForge: no supported GPU (software Vulkan devices such as lavapipe or SwiftShader are not used)"};
+        }
         initRenderer("Wasp", &settings, &m_renderer);
         if (!m_renderer) {
             exitGPUConfiguration();

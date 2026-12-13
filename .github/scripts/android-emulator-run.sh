@@ -5,7 +5,8 @@
 # android-emulator-run.sh <core build bin dir> <apk>: on a running emulator,
 #  1. runs the unit tests (WaspTests, x86_64 build) and HelloWasp from /data/local/tmp;
 #  2. installs the HelloWaspAndroid APK (arm64, run through the image's
-#     binary translation), renders 120 frames and checks the logged stats.
+#     binary translation) and starts it with 120 frames. It must render them all,
+#     or, on emulators with only software Vulkan, stop cleanly.
 set -uo pipefail
 bin="$1"; apk="$2"
 status=0
@@ -27,9 +28,16 @@ adb install -r "$apk"
 adb logcat -c
 adb shell am start -W -n org.wasp.hellowasp/android.app.NativeActivity --ei frames 120
 for _ in $(seq 1 240); do
-    adb logcat -d -s HelloWasp:I | grep -q "frames: " && break
+    adb logcat -d -s HelloWasp:* | grep -qE "frames: |engine creation failed" && break
     sleep 1
 done
 adb logcat -d -s HelloWasp:* Wasp:* TheForge:* DEBUG:* AndroidRuntime:* | tail -80 | tee app.txt
-grep -q "presented: 120," app.txt || { echo "::error::HelloWaspAndroid did not present 120 frames"; status=1; }
+grep -q "starting on Android" app.txt || { echo "::error::HelloWaspAndroid did not start the engine"; status=1; }
+if grep -q "presented: 120," app.txt; then
+    echo "HelloWaspAndroid rendered 120 frames"
+elif grep -q "no supported GPU" app.txt; then
+    echo "::notice title=Android rendering not verified::the emulator has only software Vulkan (SwiftShader), which TheForge ignores; the app stopped cleanly"
+else
+    echo "::error::HelloWaspAndroid neither presented 120 frames nor stopped cleanly"; status=1
+fi
 exit $status
